@@ -1,10 +1,17 @@
 name: Build OmniLink
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Build target
+        type: choice
+        default: all
+        options: [all, android, ios, windows]
 permissions:
   contents: read
 jobs:
   windows:
+    if: inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +28,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   android:
+    if: inputs.platform == 'all' || inputs.platform == 'android'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,12 +36,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Set up the Android 35 toolchain
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - run: gradle -p android :app:assembleDebug
+      - name: Verify APK signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android-test
@@ -41,6 +53,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   ios:
+    if: inputs.platform == 'all' || inputs.platform == 'ios'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
