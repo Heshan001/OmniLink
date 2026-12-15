@@ -52,8 +52,10 @@ jobs:
         run: |
           apk=android/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          unzip -p "$apk" classes.dex > "$RUNNER_TEMP/main.dex"
-          LC_ALL=C grep -aF 'Lapp/omnilink/local/Main;' "$RUNNER_TEMP/main.dex" > /dev/null
+          unzip -l "$apk"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" dex packages --defined-only "$apk" > "$RUNNER_TEMP/classes.txt"
+          grep -F 'app.omnilink.local.Main' "$RUNNER_TEMP/classes.txt" | head -n 10
+          grep -Eq 'app[.]omnilink[.]local[.]Main$' "$RUNNER_TEMP/classes.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: android-test
