@@ -1,0 +1,17 @@
+OmniLink original source is provided under the MIT license in LICENSE.
+
+vendor/qr contains the QRCode implementation shipped with qrcode-terminal
+0.12.0 by Gord Tanner, modified from QRCode for JavaScript by Kazuhiko Arase.
+The original file headers and package license (vendor/qr/LICENSE) are included.
+Upstream: https://github.com/gtanner/qrcode-terminal
+
+QRCode for JavaScript
+Copyright (c) 2009 Kazuhiko Arase
+The MIT permission grant and disclaimer in LICENSE also apply to this original
+QR code implementation, with the preceding copyright notice.
+QR Code is a registered trademark of DENSO WAVE INCORPORATED.
+
+The Windows portable archive includes the Node.js runtime and its dependencies.
+Their license and attribution text is distributed as runtime/LICENSE.
+Apple frameworks, Windows system libraries and the Android SDK are platform
+dependencies and are not redistributed as part of our original source.

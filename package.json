@@ -1,0 +1,12 @@
+{
+  "name": "omnilink-local",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs --host",
+    "test": "node --test test.mjs"
+  }
+}

@@ -1,0 +1,255 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import https from 'node:https';
+import {fileURLToPath} from 'node:url';
+import crypto from 'node:crypto';
+import {spawn,execFileSync} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {once} from 'node:events';
+import {pipeline} from 'node:stream/promises';
+import {Transform} from 'node:stream';
+import QR from './vendor/qr/index.js';
+
+const base=path.dirname(fileURLToPath(import.meta.url));
+const id=()=>crypto.randomBytes(24).toString('base64url');
+const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
+function requireThat(value,reason='Invalid request',status=400){
+  if(!value)throw Object.assign(new Error(reason),{status});
+}
+const clean=(s,len=80)=>String(s??'').replace(/[\u0000-\u001f\u007f\u202a-\u202e<>]/g,'').trim().slice(0,len);
+function addresses(){
+  return Object.values(os.networkInterfaces()).flat().filter(i=>i.family==='IPv4'&&!i.internal&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address)).map(i=>i.address);
+}
+function nativeBridge(exe){
+  const child=spawn(exe,[],{windowsHide:true,stdio:['pipe','pipe','ignore']});
+  const pending=new Map();
+  createInterface({input:child.stdout}).on('line',line=>{
+    try{const r=JSON.parse(line);pending.get(r.id)?.(r)}catch{}
+  });
+  child.stdin.on('error',()=>{});
+  const send=(cmd,params={})=>new Promise((resolve,reject)=>{
+    if(child.exitCode!==null||!child.stdin.writable)return reject(new Error('Bridge stopped'));
+    const key=id(), timeout=setTimeout(()=>{pending.delete(key);reject(new Error('Windows timeout'))},6000);
+    pending.set(key,r=>{clearTimeout(timeout);pending.delete(key);r.ok?resolve(r.data):reject(Object.assign(new Error('Windows could not complete that action'),{status:409}))});
+    child.stdin.write(JSON.stringify({...params,cmd,id:key})+'\n');
+  });
+  send.close=()=>child.stdin.end();
+  return send;
+}
+const allowedKeys=['volUp','volDown','mute','next','previous','play','tab','enter','backspace','copy','paste','undo','save','redo','find','bold','italic','newTab','closeTab','nextTab','refresh','slideNext','slidePrev','full','escape','space','selectAll','left','right','up','down'];
+const rules=['mute','play','hide','lock','layout'];
+const cpuSample=()=>os.cpus().reduce((p,c)=>[p[0]+c.times.idle,p[1]+Object.values(c.times).reduce((a,b)=>a+b,0)],[0,0]);
+
+export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loopbackTest=false}={}){
+  const local=dir||(live?path.join(process.env.LOCALAPPDATA,'OmniLink'):fs.mkdtempSync(path.join(os.tmpdir(),'omnilink-')));
+  fs.mkdirSync(local,{recursive:true});
+  const meta=path.join(local,'library.json'), helper=path.join(base,'build','Bridge.exe');
+  let store=fs.existsSync(meta)?JSON.parse(fs.readFileSync(meta,'utf8')):{files:[],devices:[],layouts:[],rules:[]};
+  function save(){fs.writeFileSync(meta+'.tmp',JSON.stringify(store));fs.renameSync(meta+'.tmp',meta)}
+  const admin=id(), waiting=new Map(), online=new Map(), transfers=new Set();
+  const run=bridge||(live?nativeBridge(helper):async()=>{requireThat(false,'Open the Windows app to use PC controls',409)});
+  let pc={name:os.hostname(),id:'pc',type:'Windows'}, sample=cpuSample(),cpu=0,win={},invite,fp,main,lan,ip,active=false;
+  async function action(a){
+    if(a.cmd==='layout'){
+      const layout=store.layouts.find(l=>l.id===a.layout);
+      requireThat(layout,'Select an existing layout');
+      return run('restore',{items:layout.items});
+    }
+    if(a.cmd==='mute'||a.cmd==='play')return run('key',{key:a.cmd});
+    requireThat(['lock','hide'].includes(a.cmd));
+    return run(a.cmd);
+  }
+  async function tick(){
+    if(active)return;active=true;
+    try{
+      const c=cpuSample();cpu=Math.max(0,Math.min(100,Math.round(100*(1-(c[0]-sample[0])/Math.max(1,c[1]-sample[1])))));sample=c;
+      if(live||bridge){
+        try{const prev=win;win=await run('status');win.at=Date.now();win.speed=prev.at?Math.max(0,Math.round((win.net-prev.net)/1.024/Math.max(1,win.at-prev.at))):0}catch{win={error:true}}
+        for(const rule of store.rules){
+          if(rule.done)continue;
+          if(rule.trigger){
+            const focused=win.app?.toLowerCase()===rule.trigger;
+            if(!focused){rule.armed=true;continue}
+            if(!rule.armed)continue;
+          }else if(rule.when>Date.now())continue;
+          if(!rule.trigger&&Date.now()-rule.when>60000){rule.done=true;rule.result='Missed';save();continue}
+          rule.done=true;save();
+          try{await action(rule);rule.result='Completed'}catch{rule.result='Failed'}
+          save();
+        }
+      }
+      for(const [k,v] of waiting)if(v.expires<Date.now())waiting.delete(k);
+    }finally{active=false}
+  }
+  const timer=setInterval(tick,1800); timer.unref();
+  const hostURL=()=>`http://127.0.0.1:${port}`;
+  const peerURL=()=>live?`https://${ip}:${lanPort}`:hostURL();
+  function qr(text){
+    const code=new QR(0,0);code.addData(text);code.make();
+    let d='';code.modules.forEach((row,y)=>row.forEach((b,x)=>{if(b)d+='M'+x+' '+y+'h1v1h-1z'}));
+    return {d,size:code.moduleCount};
+  }
+  async function handler(req,res,isLAN){
+    const reply=(body,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(body))};
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'");
+    try{
+      const origin=isLAN?peerURL():hostURL();
+      requireThat(req.headers.host===new URL(origin).host&&(!req.headers.origin||req.headers.origin===origin),'Invalid origin',403);
+      const url=new URL(req.url,origin), route=url.pathname;
+      const mime={'/':'text/html','/style.css':'text/css','/app.js':'text/javascript','/icons.js':'text/javascript','/vault.js':'text/javascript','/logo.svg':'image/svg+xml','/art.svg':'image/svg+xml'};
+      if(req.method==='GET'&&Object.hasOwn(mime,route)){
+        res.writeHead(200,{'Content-Type':mime[route]+'; charset=utf-8'});return res.end(fs.readFileSync(path.join(base,'web',route==='/'?'index.html':route.slice(1))));
+      }
+      if(!live&&route==='/preview'&&req.method==='GET'){
+        res.writeHead(200,{'Content-Type':'text/html'});return res.end('<style>body{margin:0;background:#dfe8f7;display:grid;place-items:center}iframe{border:6px solid #26304c;border-radius:46px}</style><iframe width="390" height="844" src="/?mobile=1"></iframe>');
+      }
+      requireThat(req.method==='POST'&&req.headers['x-omni']==='1','Not found',404);
+      if(route==='/dev'&&!live)return reply({token:admin});
+      const key=req.headers.authorization?.slice(7)||'';
+      const owner=!isLAN&&key===admin;
+      const digest=hash(key);
+      const user=owner?pc:store.devices.find(d=>d.secret===digest);
+      let b={};
+      if(route!=='/upload'){
+        let raw='';req.setEncoding('utf8');for await(const part of req){raw+=part;requireThat(raw.length<=12000,'Too much data',413)}
+        try{b=JSON.parse(raw||'{}')}catch{requireThat(false)}
+      }
+      if(route==='/pair'){
+        requireThat(invite&&invite.expires>Date.now()&&invite.code===b.code,'Open a fresh pairing code on the PC',403);
+        invite=null;
+        const ticket=id(), pin=crypto.randomInt(100000,1000000).toString();
+        const name=clean(b.name,32)||'Phone';
+        waiting.set(ticket,{id:id(),name,pin,type:b.type==='Android'?'Android':'iOS',expires:Date.now()+120000});
+        return reply({ticket,pin});
+      }
+      if(route==='/check'){
+        const item=waiting.get(b.ticket);requireThat(item&&item.expires>Date.now(),'Pairing declined or expired',403);
+        if(item.token){waiting.delete(b.ticket);return reply({token:item.token})}
+        return reply({pending:true});
+      }
+      requireThat(user,'Pair this device again',401);
+      const now=Date.now();
+      online.set(user.id,now);
+      if(!owner)requireThat(!['/invite','/approve','/forget','/exit'].includes(route),'PC only',403);
+      if(route==='/invite'){
+        if(live)requireThat(lan&&ip,'Connect your PC to a private Wi-Fi network first.',409);
+        invite={code:id(),expires:now+120000};
+        const url=live?`omnilink://pair/${ip}/${lanPort}/${fp}/${invite.code}`:hostURL()+'/#join='+invite.code;
+        return reply({...qr(url),url,expires:invite.expires});
+      }
+      if(route==='/approve'){
+        const [ticket,item]=[...waiting].find(([,v])=>v.id===b.id)||[];
+        requireThat(item&&!item.token&&item.expires>now,'Request expired');
+        if(!b.allow)waiting.delete(ticket);
+        else{
+          item.token=id();store.devices.push({id:item.id,name:item.name,type:item.type,secret:hash(item.token)});save();
+        }
+        return reply({ok:true});
+      }
+      if(route==='/leave'&&!owner){store.devices=store.devices.filter(d=>d.id!==user.id);save();return reply({ok:true})}
+      if(route==='/forget'){
+        store.devices=store.devices.filter(d=>d.id!==b.id);save();return reply({ok:true});
+      }
+      if(route==='/exit'&&live){reply({ok:true});setTimeout(()=>process.exit(0),150);return}
+      const visible=f=>f.from===user.id||f.to.includes(user.id);
+      if(route==='/state'){
+        if(!owner&&Number.isFinite(b.battery)&&b.battery>=0&&b.battery<=100)user.battery=Math.round(b.battery);
+        const devices=[{...pc,online:true},...store.devices.map(({secret,...d})=>({...d,online:now-online.get(d.id)<9500}))];
+        return reply({owner,live,me:user.id,ip:ip||'Local preview',devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramGB:Math.round(os.totalmem()/2**30),
+          files:store.files.filter(visible).reverse(),pending:owner?[...waiting.values()].filter(v=>!v.token).map(({name,id,pin})=>({name,id,pin})):[],
+          layouts:store.layouts.map(({id,name,items})=>({id,name,count:items.length})),rules:store.rules.slice(-30).reverse()});
+      }
+      if(route==='/upload'){
+        const bytes=Number(req.headers['content-length']),to=[...new Set(url.searchParams.getAll('to'))];
+        requireThat(to.length&&to.every(v=>v==='pc'||store.devices.some(d=>d.id===v)),'Choose a paired device');
+        requireThat(Number.isSafeInteger(bytes)&&bytes>0&&bytes<=128*1024*1024,'Choose a file up to 128 MB',413);
+        requireThat(transfers.size<4&&store.files.length<1500,'Storage busy or full',409);
+        const item={id:id(),name:clean(url.searchParams.get('name'),120).replace(/[\\/:*?"|]/g,'_')||'File',bytes,from:user.id,to,at:now,vault:url.searchParams.has('vault'),received:[]};
+        const dest=path.join(local,item.id);
+        let written=0;
+        transfers.add(item.id);
+        try{
+          await pipeline(req,new Transform({transform(chunk,enc,cb){written+=chunk.length;cb(written>bytes?new Error('Size mismatch'):null,chunk)}}),fs.createWriteStream(dest,{flags:'wx'}));
+          requireThat(written===bytes&&(!item.vault||bytes>=52));
+          store.files.push(item);save();
+        }catch(e){store.files=store.files.filter(f=>f!==item);fs.rmSync(dest,{force:true});throw e}
+        finally{transfers.delete(item.id)}
+        return reply(item);
+      }
+      if(route==='/file'||route==='/remove'){
+        const f=store.files.find(f=>f.id===b.id&&visible(f));requireThat(f,'File unavailable',404);
+        if(route==='/remove'){
+          requireThat(owner||f.from===user.id,'Sender only',403);
+          fs.rmSync(path.join(local,f.id),{force:true});store.files.splice(store.files.indexOf(f),1);save();return reply({ok:true});
+        }
+        res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':f.bytes});
+        await pipeline(fs.createReadStream(path.join(local,f.id)),res);
+        if(f.to.includes(user.id)&&!f.received.includes(user.id)){f.received.push(user.id);save()}return;
+      }
+      if(route==='/action'){
+        if(['hide','lock','layout'].includes(b.cmd))return reply({result:await action(b)});
+        if(b.cmd==='link'){
+          let u;try{u=new URL(b.url)}catch{}
+          requireThat(u&&['http:','https:'].includes(u.protocol)&&!u.username&&!u.password&&u.href.length<2000,'Use an http or https link');
+          return reply({result:await run('link',{url:u.href})});
+        }
+        if(b.cmd==='key'){
+          requireThat(allowedKeys.includes(b.key),'Unsupported shortcut');return reply({result:await run('key',{key:b.key})});
+        }
+        if(b.cmd==='pointer'){
+          const bound=v=>Number.isFinite(v)?Math.max(-200,Math.min(200,Math.round(v))):0;
+          return reply({result:await run('pointer',{x:bound(b.x),y:bound(b.y),button:['left','right'].includes(b.button)?b.button:'none'})});
+        }
+        if(b.cmd==='capture'){
+          const items=await run('capture');requireThat(items?.length,'No visible windows to save');
+          store.layouts.push({name:clean(b.name,36)||'Layout',id:id(),items});save();return reply({ok:true});
+        }
+      }
+      if(route==='/timer'){
+        requireThat(live||bridge,'Timers need the Windows host',409);
+        requireThat(rules.includes(b.cmd)&&Number.isInteger(b.minutes)&&b.minutes>0&&b.minutes<=1440,'Set 1 to 1440 minutes');
+        if(b.cmd==='layout')requireThat(store.layouts.some(l=>l.id===b.layout),'Choose a layout');
+        const trigger=clean(b.trigger,50).toLowerCase().replace(/\.exe$/,'');
+        requireThat(!trigger||(/^[a-z0-9_. -]+$/.test(trigger)&&!['lock','hide'].includes(b.cmd)),'Use an app name and a media or layout action');
+        store.rules=store.rules.filter(r=>!r.done).concat({id:id(),when:now+b.minutes*60000,cmd:b.cmd,layout:b.layout,trigger,armed:trigger!==win.app?.toLowerCase()});
+        save();return reply({ok:true});
+      }
+      if(route==='/delete'){
+        requireThat(['layouts','rules'].includes(b.group));
+        store[b.group]=store[b.group].filter(i=>i.id!==b.id);save();return reply({ok:true});
+      }
+      reply({error:'Not supported'},404);
+    }catch(e){if(!res.headersSent)reply({error:e.status?e.message:'Could not complete request'},e.status||500);else res.destroy()}
+  }
+  main=http.createServer((req,res)=>handler(req,res,false));
+  main.listen(port,'127.0.0.1');await once(main,'listening');port=main.address().port;
+  if(live){
+    ip=loopbackTest?'127.0.0.1':addresses()[0];
+    if(ip){
+      const cert=JSON.parse(execFileSync(helper,['certificate',ip],{windowsHide:true,encoding:'utf8'}));
+      fp=cert.fingerprint;
+      lan=https.createServer({pfx:Buffer.from(cert.pfx,'base64'),passphrase:cert.pass,minVersion:'TLSv1.2'},(q,s)=>handler(q,s,true));
+      lan.listen(lanPort,ip);await once(lan,'listening');lanPort=lan.address().port;
+    }
+  }
+  await tick();
+  return {url:hostURL(),admin,local,stop(){clearInterval(timer);run.close?.();for(const s of [main,lan]){s?.close();s?.closeAllConnections()}}};
+}
+if(path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+ const live=process.argv.includes('--host');
+ const app=await start({live,port:Number(process.env.OMNI_PORT)||43780});
+ console.log('OmniLink '+(live?'Windows':'local preview')+' · '+app.url);
+ if(live){
+   const browser=['ProgramFiles(x86)','ProgramFiles','LOCALAPPDATA'].map(k=>path.join(process.env[k]||'.','Microsoft','Edge','Application','msedge.exe')).find(f=>fs.existsSync(f));
+   if(process.argv.includes('--tray')){
+     console.log(app.url+'/#admin='+app.admin);
+     process.stdin.resume();process.stdin.on('end',()=>process.exit(0));
+   }else if(browser)spawn(browser,['--app='+app.url+'/#admin='+app.admin],{detached:true,stdio:'ignore'}).unref();
+   else console.log('Open locally: '+app.url+'/#admin='+app.admin);
+ }
+}
