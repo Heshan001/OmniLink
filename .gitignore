@@ -1,6 +1,7 @@
 build/
 dist/
-local/
+/local/
+PROJECT-NOTES.md
 node_modules/
 *.pfx
 *.key

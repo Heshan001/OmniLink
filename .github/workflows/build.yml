@@ -7,6 +7,11 @@ on:
         type: choice
         default: all
         options: [all, android, ios, windows]
+      mac_runner:
+        description: Standard macOS build host
+        type: choice
+        default: macos-26
+        options: [macos-26, macos-15]
 permissions:
   contents: read
 jobs:
@@ -43,9 +48,12 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
       - run: gradle -p android :app:assembleDebug
-      - name: Verify APK signature
+      - name: Verify APK signature and launcher activity
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          unzip -p "$apk" classes.dex > "$RUNNER_TEMP/main.dex"
+          LC_ALL=C grep -aF 'Lapp/omnilink/local/Main;' "$RUNNER_TEMP/main.dex" > /dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: android-test
@@ -54,10 +62,17 @@ jobs:
           retention-days: 3
   ios:
     if: inputs.platform == 'all' || inputs.platform == 'ios'
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac_runner }}
     steps:
       - uses: actions/checkout@v4
+      - name: Select the iOS 26 SDK on macOS 15
+        if: inputs.mac_runner == 'macos-15'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - run: xcodebuild -version && bash ios/build.sh
+      - name: Verify iPhone executable
+        run: |
+          unzip -p dist/OmniLink-unsigned.ipa Payload/OmniLink.app/OmniLink > "$RUNNER_TEMP/OmniLink"
+          xcrun lipo -verify_arch arm64 "$RUNNER_TEMP/OmniLink"
       - uses: actions/upload-artifact@v4
         with:
           name: ios-unsigned
