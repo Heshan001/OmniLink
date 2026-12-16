@@ -6,8 +6,8 @@
 <key>CFBundleName</key><string>OmniLink</string>
 <key>CFBundleDisplayName</key><string>OmniLink</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.2</string>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
 <key>UIDeviceFamily</key><array><integer>1</integer></array>
@@ -15,6 +15,7 @@
 <key>LSRequiresIPhoneOS</key><true/>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+<key>NSCameraUsageDescription</key><string>Scan the pairing QR code shown on your PC.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Connect to the Windows PC you select to send files and use remote controls.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>omnilink</string></array></dict></array>

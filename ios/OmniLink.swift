@@ -1,4 +1,6 @@
 import SwiftUI
+import VisionKit
+import AVFoundation
 import WebKit
 import CryptoKit
 import Security
@@ -8,6 +10,7 @@ struct OmniLink: App {
     @StateObject private var client = Client()
     @State private var link = ""
     @State private var showInput = false
+    @State private var scanning = false
 
     var body: some Scene {
         WindowGroup {
@@ -27,8 +30,17 @@ struct OmniLink: App {
                             .frame(width: 94, height: 94)
                             .background(.blue.gradient, in: .rect(cornerRadius: 26))
                         Text("OmniLink").font(.largeTitle.bold())
-                        Text("On Windows, choose Pair device. Scan the code with your iPhone camera on the same Wi-Fi.")
+                        Text("On Windows, choose Pair device. Use the same Wi-Fi on both devices.")
                             .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                        if DataScannerViewController.isSupported {
+                            Button("Scan QR code", systemImage: "qrcode.viewfinder") {
+                                Task {
+                                    if await AVCaptureDevice.requestAccess(for: .video), DataScannerViewController.isAvailable {
+                                        scanning=true
+                                    } else { client.message="Camera unavailable. Paste the pairing link or enable camera access." }
+                                }
+                            }.buttonStyle(.glassProminent).controlSize(.large)
+                        }
                         if showInput || !link.isEmpty {
                             TextField("omnilink://pair/…", text: $link)
                                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -41,6 +53,16 @@ struct OmniLink: App {
                         }
                         if !client.message.isEmpty { Text(client.message).font(.callout) }
                     }.padding(32).environment(\.colorScheme, .light)
+                }
+            }
+            .sheet(isPresented: $scanning) {
+                ZStack(alignment:.bottom) {
+                    PairScanner { code in
+                        scanning=false
+                        if let code { link=code;client.open(code) }
+                        else { client.message="Cannot scan right now. Enter the pairing link." }
+                    }.ignoresSafeArea()
+                    Button("Cancel") { scanning=false }.buttonStyle(.glass).padding()
                 }
             }
             .onOpenURL { url in
@@ -74,6 +96,31 @@ struct OmniLink: App {
     }
 }
 
+struct PairScanner: UIViewControllerRepresentable {
+    let scanned: (String?) -> Void
+    @MainActor final class Receiver: NSObject, DataScannerViewControllerDelegate {
+        let scanned: (String?) -> Void
+        var done = false
+        init(scanned: @escaping (String?) -> Void) { self.scanned = scanned }
+        func dataScanner(_ scanner: DataScannerViewController, didAdd added: [RecognizedItem], allItems: [RecognizedItem]) {
+            for item in added {
+                if !done, case .barcode(let barcode) = item, let code = barcode.payloadStringValue, code.hasPrefix("omnilink://pair/") {
+                    done=true;scanner.stopScanning();scanned(code);return
+                }
+            }
+        }
+    }
+    func makeCoordinator() -> Receiver { Receiver(scanned: scanned) }
+    func makeUIViewController(context: Context) -> DataScannerViewController {
+        let scanner=DataScannerViewController(recognizedDataTypes:[.barcode(symbologies:[.qr])], isHighlightingEnabled:true)
+        scanner.delegate=context.coordinator
+        DispatchQueue.main.async { do { try scanner.startScanning() } catch { scanned(nil) } }
+        return scanner
+    }
+    func updateUIViewController(_ uiViewController:DataScannerViewController, context:Context) {}
+    static func dismantleUIViewController(_ controller:DataScannerViewController, coordinator:Receiver) { controller.stopScanning() }
+}
+
 struct Browser: UIViewRepresentable {
     let view: WKWebView
     func makeUIView(context: Context) -> WKWebView { view }
@@ -104,10 +151,11 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
     @Published var ready = false
     @Published var sharing = false
     private(set) var fileURL: URL?
-    private var buffer = Data()
+    private var output: FileHandle?
     private var host = ""
     private var pin = ""
     func reset() {
+        clearExport()
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"omni")
         web?.stopLoading()
         web = nil
@@ -158,6 +206,7 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
     func userContentController(_ userContentController:WKUserContentController,didReceive event:WKScriptMessage) {
         guard event.frameInfo.isMainFrame,event.frameInfo.securityOrigin.host==host else {return}
         if let text=event.body as? String {
+            if text=="haptic" { UIImpactFeedbackGenerator(style:.light).impactOccurred();return }
             if text=="disconnect" {reset();return}
             page=Self.tabs.contains(where:{$0.key==text}) ? text : "more"
             ready=true
@@ -165,24 +214,36 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
             let percent=Int(UIDevice.current.batteryLevel*100)
             web?.evaluateJavaScript("window.omniBattery?.(\(percent))")
         } else if let packet=event.body as? [String:String],let value=packet["value"] {
-            switch packet["op"] {
-            case "begin":
-                clearExport()
-                let name=(value as NSString).lastPathComponent
-                guard !name.isEmpty, name != ".",name != ".." else{return}
-                let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
-                do {try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true);fileURL=dir.appendingPathComponent(name)}catch{return}
-            case "chunk":
-                if let chunk=Data(base64Encoded:value), buffer.count+chunk.count<=134217728 {buffer.append(chunk)}else{clearExport()}
-            case "finish":
-                guard let url=fileURL else{return}
-                do {try buffer.write(to:url,options:.completeFileProtection);buffer.removeAll();sharing=true}catch{clearExport()}
-            default:break
-            }
+            var ok=false
+            defer { web?.evaluateJavaScript(ok ? "window.omniAck(true)" : "window.omniAck(false)") }
+            do {
+                switch packet["op"] {
+                case "begin":
+                    clearExport()
+                    let name=(value as NSString).lastPathComponent
+                    guard !name.isEmpty,name != ".",name != ".." else{return}
+                    let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+                    try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+                    let dest=dir.appendingPathComponent(name)
+                    try Data().write(to:dest,options:.completeFileProtection)
+                    fileURL=dest
+                    output=try FileHandle(forWritingTo:dest)
+                case "chunk":
+                    guard let handle=output,let chunk=Data(base64Encoded:value) else{return}
+                    try handle.write(contentsOf:chunk)
+                case "finish":
+                    guard let handle=output else{return}
+                    try handle.close();output=nil;sharing=true
+                case "abort": clearExport()
+                default:return
+                }
+                ok=true
+            } catch {clearExport()}
         }
     }
     func clearExport(){
+        try? output?.close();output=nil
         if let file=fileURL {try? FileManager.default.removeItem(at:file.deletingLastPathComponent())}
-        fileURL=nil;buffer.removeAll()
+        fileURL=nil
     }
 }

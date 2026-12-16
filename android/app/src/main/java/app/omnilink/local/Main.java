@@ -1,6 +1,9 @@
 package app.omnilink.local;
 
 import android.app.Activity;
+import android.provider.Settings;
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
 import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
@@ -43,24 +46,94 @@ public class Main extends Activity {
         });
         return l;
     }
-    @Override public void onCreate(Bundle b){super.onCreate(b);start(getIntent().getDataString());}
+
+    private EditText linkInput;
+    private boolean awaitingOverlay, review, sessionReady;
+    private String incoming;
+    @Override public void onCreate(Bundle b){super.onCreate(b);start(null);receive(getIntent());}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receive(i);}
+    private void receive(Intent i){
+        if(Intent.ACTION_VIEW.equals(i.getAction())&&i.getDataString()!=null){
+            if(web==null)linkInput.setText(i.getDataString());
+            else new android.app.AlertDialog.Builder(this).setTitle("Pair another PC?")
+                .setMessage("This will leave your current session.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Pair",(d,n)->start(i.getDataString())).show();
+            return;
+        }
+        if("app.omnilink.REVIEW".equals(i.getAction())&&Bubble.reviewRequested){
+            Bubble.reviewRequested=false;review=true;
+            if(hasWindowFocus())reviewClipboard();
+        }else if(Intent.ACTION_SEND.equals(i.getAction())||Intent.ACTION_PROCESS_TEXT.equals(i.getAction())){
+            acceptText(i.getCharSequenceExtra(Intent.ACTION_SEND.equals(i.getAction())?Intent.EXTRA_TEXT:Intent.EXTRA_PROCESS_TEXT));
+        }
+    }
+    private void acceptText(CharSequence text){
+        Matcher match=Pattern.compile("(?i)https?://[^\\s<>\"\\p{Cntrl}]+").matcher(text==null?"":text);
+        if(!match.find()){note("Use Share → OmniLink, or copy a website or video link first.");return;}
+        incoming=match.group();
+        if(incoming.length()>8192){incoming=null;note("Link too long.");return;}
+        if(web==null||!sessionReady)note("Pair your PC first. Then review the link.");
+        deliver();
+    }
+    private void reviewClipboard(){
+        review=false;
+        ClipboardManager cb=getSystemService(ClipboardManager.class);
+        ClipData clip=cb.getPrimaryClip();
+        acceptText(clip!=null&&clip.getItemCount()>0?clip.getItemAt(0).getText():null);
+    }
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(focus&&review)reviewClipboard();
+    }
+    private void deliver(){
+        if(incoming==null||!sessionReady||web==null)return;
+        String s=incoming;incoming=null;
+        web.evaluateJavascript("window.omniReview("+org.json.JSONObject.quote(s)+")",null);
+    }
+    private void toggleOverlay(){
+        if(Bubble.showing){stopService(new Intent(this,Bubble.class));note("Floating shortcut off");return;}
+        new android.app.AlertDialog.Builder(this).setTitle("Enable floating shortcut?")
+            .setMessage("Show a draggable OmniLink button over other apps. Copy a link and tap it to review the URL. Hold the button to hide it.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Enable",(d,n)->{
+                if(Settings.canDrawOverlays(this))startForegroundService(new Intent(this,Bubble.class));
+                else{
+                    awaitingOverlay=true;
+                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));
+                }
+            }).show();
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        if(awaitingOverlay){
+            awaitingOverlay=false;
+            if(Settings.canDrawOverlays(this))startForegroundService(new Intent(this,Bubble.class));
+            else note("Permission off. You can still use Share → OmniLink.");
+        }
+    }
+
     private void start(String initial){
+        sessionReady=false;
         if(web!=null){web.stopLoading();web.removeJavascriptInterface("OmniAndroid");web.destroy();web=null;}
         LinearLayout outer=base();
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);root.setPadding(dp(23),dp(28),dp(23),dp(28));
         root.setBackground(background(0xbaffffff,0x84ffffff));
         LinearLayout.LayoutParams box=new LinearLayout.LayoutParams(-1,-2);box.setMargins(dp(22),0,dp(22),0);
-        outer.addView(root,box);setContentView(outer);
+        ScrollView scroll=new ScrollView(this);scroll.addView(root);outer.addView(scroll,box);setContentView(outer);
         ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.mark);root.addView(logo,dp(76),dp(76));
         text("OmniLink",30,true);
-        text("On Windows, select Pair device. Scan the code with your camera or paste the pairing link below.",15,false);
-        EditText input=new EditText(this);input.setHint("omnilink://pair/…");input.setSingleLine(true);
+        text("On the same Wi-Fi, choose Pair device on your PC.",15,false);
+        TextView scan=text("Scan QR code",17,true);scan.setTextColor(Color.WHITE);
+        scan.setMinHeight(dp(54));scan.setBackground(background(0xff298aff,0xff1855e5));
+        scan.setOnClickListener(v->new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            .setOrientationLocked(false).setBeepEnabled(false).setPrompt("Scan your OmniLink PC code").initiateScan());
+        text("or paste a pairing link",13,false);
+        EditText input=new EditText(this);linkInput=input;input.setHint("omnilink://pair/…");input.setSingleLine(true);
         input.setTextSize(15);input.setText(initial);input.setPadding(dp(18),dp(16),dp(18),dp(16));
         input.setBackground(background(0xaaffffff,0xd0ffffff));root.addView(input,-1,-2);
         text("",4,false);
-        TextView connect=text("Connect to this PC",16,true);connect.setTextColor(Color.WHITE);
-        connect.setBackground(background(0xff298aff,0xff1855e5));connect.setMinHeight(dp(50));
+        TextView connect=text("Connect to this PC",16,true);connect.setTextColor(0xff1553ce);
+        connect.setBackground(background(0xefffffff,0x99ffffff));connect.setMinHeight(dp(50));
         connect.setOnClickListener(v->pair(input.getText().toString().trim()));
     }
     private void note(String msg){runOnUiThread(()->Toast.makeText(this,msg,Toast.LENGTH_LONG).show());}
@@ -107,22 +180,36 @@ public class Main extends Activity {
     private class Exports {
         private File temp;private String label;
         @JavascriptInterface public int battery(){return getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);}
-        @JavascriptInterface public void disconnect(){runOnUiThread(()->start(null));}
-        @JavascriptInterface public void file(String op,String data){
+        @JavascriptInterface public void haptic(){runOnUiThread(()->{if(web!=null)web.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);});}
+        @JavascriptInterface public void ready(){runOnUiThread(()->{sessionReady=true;deliver();});}
+        @JavascriptInterface public void bubble(){runOnUiThread(()->toggleOverlay());}
+        @JavascriptInterface public boolean floating(){return Bubble.showing;}
+        @JavascriptInterface public void disconnect(){runOnUiThread(()->{stopService(new Intent(Main.this,Bubble.class));start(null);});}
+        @JavascriptInterface public boolean file(String op,String data){
             try{
                 if(op.equals("begin")){
+                    if(pending!=null)return false;
+                    if(temp!=null)temp.delete();
                     label=new File(data).getName();temp=File.createTempFile("send",".tmp",getCacheDir());
-                }else if(op.equals("chunk")&&temp!=null&&temp.length()<134217728L&&data.length()<44000){
+                }else if(op.equals("chunk")&&temp!=null&&data.length()<44000){
                     try(FileOutputStream out=new FileOutputStream(temp,true)){out.write(Base64.decode(data,Base64.NO_WRAP));}
                 }else if(op.equals("finish")&&temp!=null&&pending==null){
                     pending=temp;temp=null;
                     runOnUiThread(()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,label),2));
                 }
-            }catch(Exception e){if(temp!=null)temp.delete();temp=null;note("Could not prepare this file.");}
+            else if(op.equals("abort")){if(temp!=null)temp.delete();temp=null;}else return false;
+            return true;
+            }catch(Exception e){if(temp!=null)temp.delete();temp=null;note("Could not prepare this file.");return false;}
         }
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
+        IntentResult qr=IntentIntegrator.parseActivityResult(code,result,data);
+        if(qr!=null){
+            if(qr.getContents()!=null){linkInput.setText(qr.getContents());pair(qr.getContents().trim());}
+            else note("Scan cancelled. You can paste the pairing link instead.");
+            return;
+        }
         if(code==1&&picker!=null){
             ArrayList<Uri> uris=new ArrayList<>();
             if(result==RESULT_OK&&data!=null){
