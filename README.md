@@ -2,11 +2,15 @@
 
 Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Windows runs the host and serves the same UI to the two phone clients.
 
+## Updating from 0.1
+
+Stop the previous host from the tray. Extract the new Windows build to a fresh folder and update both mobile clients before using the new transfer protocol. If Android rejects a debug key mismatch, save any needed local files before uninstalling the old test APK and pairing the new build.
+
 ## Run on Windows
 
 1. Extract the entire portable Windows ZIP. Start OmniLink.exe on a trusted private network. The portable build includes Node and the .NET Framework helper. Windows 10/11 x64, .NET Framework 4.8 and Microsoft Edge are recommended. The test build is unsigned.
-2. Choose **Pair device**. On the same Wi-Fi, scan the QR with the phone camera and open it in the installed companion app. Alternatively paste the link into the app. The link expires in two minutes.
-3. Check that both screens show the same six digits. Only allow your own devices. A paired phone can control the mouse, send shortcuts, open links, minimize windows, lock the PC and exchange files.
+2. Choose **Pair device**. On the same Wi-Fi, open OmniLink on your phone and choose **Scan QR code**. Allow camera access. Alternatively paste the link into the app. The link expires in two minutes.
+3. Check that both screens show the same six digits. Only allow your own devices. A paired phone can control the mouse, type in the focused window, send shortcuts, open links, manage regular windows, trim memory, lock the PC and exchange files.
 4. Use **Settings** to unpair a phone. The Windows tray icon reopens the window. Choose **Stop sharing and quit** to shut down the host. Closing the dashboard alone leaves the tray running.
 
 On Windows the host uses loopback port 43780 and TCP 43781 on the first private IPv4 interface. A VPN or several adapters may cause it to pick the wrong address. Pairing needs local network access and a Wi-Fi network that allows communication between clients. Keep these ports off the public internet. The host does not change firewall settings. The test release uses a fresh TLS fingerprint at each startup. Re-pair after a restart or if the mobile app process is terminated. Remove old pairings in Settings.
@@ -24,28 +28,28 @@ On Windows the host uses loopback port 43780 and TCP 43781 on the first private 
 - iOS needs macOS with the iOS 26 SDK and Xcode 26 or newer. Run `bash ios/build.sh`. The output in dist is an unsigned test IPA. Installation requires valid signing and provisioning for the individual device. The SwiftUI pairing page and navigation bar use Liquid Glass. Shared tool screens run in WKWebView.
 - Android needs JDK 17, Android SDK 35, Gradle 8.9 and a current Android System WebView. Run `gradle -p android :app:assembleDebug`. The test APK appears under android/app/build/outputs/apk/debug. Debug keys are for testing only. Updates require a consistent signing key. The Android app uses the same responsive interface inside WebView and a native pairing screen.
 - The optional manually triggered build workflow in .github/workflows/build.yml creates test artifacts. It does not publish releases or send anything to an app store. Check tool availability and billing before using hosted runners. Do not commit signing secrets.
-- Use your phone camera's QR reader or paste the link. The QR includes the private address and certificate fingerprint. Compare pairing codes and never open a link from a PC you do not trust. The host supplies the UI code to both apps, so the PC must itself be trusted.
+- Use the built-in QR scanner or paste the link. The QR includes the private address and certificate fingerprint. Compare pairing codes and never open a link from a PC you do not trust. The host supplies the UI code to both apps, so the PC must itself be trusted.
 
 ## Feature coverage in this build
 
 | Feature | Included behavior |
 |---|---|
-| RemoteX | Relative touchpad, clicks, media, volume, presentation shortcuts and a selection of keyboard shortcuts. No shutdown, reboot or unrestricted keyboard input. |
+| RemoteX | Relative touchpad, clicks, media, volume, presentation shortcuts and a selection of keyboard shortcuts. Select Keyboard for a touch keyboard with key previews, haptics, arrows, shift and symbols. Tap Shift twice for caps lock. Select Type or paste for Sinhala or other Unicode text. Focus a text field on the PC first. |
 | QuickSend | Send files using the Windows host. Phone-to-phone traffic also passes through Windows. |
-| Device Dashboard | Connected devices, Windows CPU, RAM, disk and approximate network throughput. Battery when reported. |
+| Device Dashboard | CPU, RAM and disk gauges. Task manager lists eligible windows and their owner processes, with minimize, restore and confirmed close requests. RAM values can repeat across windows of a single process. Free up RAM trims minimized app working sets. Memory can refill as you use them. |
 | One Tap Lock | Confirm by default or enable one-tap lock in Settings. |
-| Continue on PC | Open HTTP and HTTPS links. Documents use Transfers. |
+| Continue on PC | Open HTTP and HTTPS links in the Windows default browser. On Android use Share → OmniLink in YouTube or a browser. Alternatively enable the floating shortcut from Open link, grant display-over-apps permission, copy a link and tap the bubble. Drag it to move, hold to hide. Clipboard access occurs on tap with the app in focus. Confirm before opening. Shared YouTube timestamps are preserved or you can enter one. Playback depends on the browser. iOS uses manual paste. |
 | Multi-Send | Choose multiple recipients in Send files. |
 | Smart Automation | One-time timers and active-app triggers while the host runs. No background phone triggers. Missed timers expire. |
 | Workspace Memory | Save visible PC windows and restore existing windows by process and handle or ordinal. It does not relaunch closed applications. |
 | Dynamic Control Panel | Customizable shortcut profiles for common browsers, PowerPoint, Word and a general fallback. Windows integrity levels can prevent remote input. |
-| Vault | Client-side AES-256-GCM with PBKDF2-SHA256, 600,000 rounds, per-file salt and random IV. Contents are encrypted, file names and transfer metadata remain visible. Keep the passphrase safe, there is no reset. |
+| Vault | Client-side AES-256-GCM with PBKDF2-SHA256, 600,000 rounds, per-file salt and unique block IVs. Legacy files remain readable. Contents are encrypted, file names and transfer metadata remain visible. Keep the passphrase safe, there is no reset. |
 | Privacy Panic Button | Minimize normal windows after confirmation. This does not mute notifications or hide protected windows. |
 | Universal Drop | Drop onto the Windows dashboard, pick recipients and send. Pending downloads stay in the host library. |
 
 ## Data and limitations
 
-The Windows host keeps a library in %LOCALAPPDATA%\OmniLink. Choose a file and remove it from the host to delete the shared copy. Previously downloaded files are unaffected. Regular file contents are stored unencrypted. The vault encrypts on the sending device before upload. Files up to 128 MiB and vault files up to 32 MiB are supported. Keep the app open for transfer. Verify downloads before removing originals. A queued item is associated with the paired session, so re-send it to a new pairing if necessary.
+The Windows host keeps a library in %LOCALAPPDATA%\OmniLink. Choose a file and remove it from the host to delete the shared copy. Previously downloaded files are unaffected. Regular file contents are stored unencrypted. The vault encrypts on the sending device before upload. QuickSend and Vault send files in chunks without an app-imposed file size cap. Available space, file system limits and network reliability still apply. Allow room for a temporary phone copy when exporting. Edge supports streaming saves, while older browsers without a save picker may buffer a download. Keep the app open for transfer. Verify downloads before removing originals. A queued item is associated with the paired session, so re-send it to a new pairing if necessary.
 
 These are development builds for trusted devices. The app has not been security audited. Automated tests exercise the network API, not a physical phone. Validate pairing, transfers, native controls and operating-system prompts on real devices before public distribution.
 

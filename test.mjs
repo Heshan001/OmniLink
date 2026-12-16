@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {start} from './server.mjs';
-import {seal,unseal} from './web/vault.js';
+import {createHash} from 'node:crypto';
+import {seal,unseal,encryptFile,readFile,sealedSize} from './web/vault.js';
 
 async function fixture(t){
  const calls=[];
@@ -99,6 +100,7 @@ test('Windows bridge and pinned local TLS pairing', {skip:process.platform!=='wi
   const r=await fetch(host.url+'/'+route,{method:'POST',headers:{...headers,Authorization:'Bearer '+host.admin},body:JSON.stringify(fields)});
   assert.equal(r.status,200);return r.json();
  }
+ assert.ok(Array.isArray((await owner('action',{cmd:'tasks'})).result));
  const link=await owner('invite');
  const [ip,port,fp,code]=new URL(link.url).pathname.slice(1).split('/');
  assert.equal(ip,'127.0.0.1');
@@ -136,4 +138,60 @@ test('one-shot app rules are validated and run only on a new activation',async t
  const wait=()=>new Promise(r=>setTimeout(r,1950));
  await wait();assert.equal(count,0);
  front='editor';await wait();front='chrome';await wait();assert.equal(count,1);
+});
+
+test('large QuickSend, exact bytes, pending visibility and chunk ownership',async t=>{
+ const {req,join,app}=await fixture(t);
+ const p=await join('Sender');
+ const block=Buffer.alloc(4*2**20,37),total=33*block.length,expected=createHash('sha256');
+ let f;
+ for(let i=0;i<33;i++){
+  block.writeUInt32LE(i);expected.update(block);
+  const route=i?'upload?id='+f.id+'&offset='+i*block.length:'upload?name=large.bin&to=pc&total='+total;
+  if(i===1){
+   assert.equal((await req('state')).files.length,0);
+   await req(route,app.admin,Buffer.from('x'),409);
+   await req('upload?id='+f.id+'&offset=1',p.token,Buffer.from('x'),409);
+  }
+  f=await req(route,p.token,block);
+ }
+ assert.equal(f.bytes,total);
+ const response=await fetch(app.url+'/file',{method:'POST',headers:{'X-Omni':'1',Authorization:'Bearer '+app.admin},body:JSON.stringify({id:f.id})});
+ const digest=createHash('sha256');
+ for await(const bytes of readFile(response.body,total))digest.update(bytes);
+ assert.equal(digest.digest('hex'),expected.digest('hex'));
+ const empty=await req('upload?name=empty&to=pc',p.token,Buffer.alloc(0));
+ assert.equal(empty.bytes,0);
+ const pending=await req('upload?name=cancel&to=pc&total=100',p.token,Buffer.from('abc'));
+ await req('cancel',p.token,{id:pending.id});
+ assert.equal(fs.readdirSync(app.local).some(n=>n.endsWith('.part')),false);
+});
+test('streaming Vault authenticates blocks and length, reads earlier files',async()=>{
+ const pass='helicopter test phrase',data=Buffer.alloc(33*2**20+3,8);
+ const pieces=await Array.fromAsync(encryptFile(new Blob([data]),pass));
+ const blob=new Blob(pieces);
+ assert.equal(blob.size,sealedSize(data.length));
+ const digest=createHash('sha256');
+ for await(const bytes of readFile(blob.stream(),blob.size,pass))digest.update(bytes);
+ assert.equal(digest.digest('hex'),createHash('sha256').update(data).digest('hex'));
+ const decode=b=>Array.fromAsync(readFile(b.stream(),b.size,pass));
+ await assert.rejects(decode(blob.slice(0,-1)));
+ [pieces[1],pieces[2]]=[pieces[2],pieces[1]];
+ await assert.rejects(decode(new Blob(pieces)));
+ assert.deepEqual(Buffer.from((await decode(await seal(data.subarray(0,2),pass)))[0]),data.subarray(0,2));
+});
+test('paired keyboard, task manager and video links use bounded commands',async t=>{
+ const {req,calls,join}=await fixture(t);
+ const p=await join('Phone');
+ const action=(b,status)=>req('action',p.token,b,status);
+ await action({cmd:'text',text:'සිංහල ABC'});assert.equal(calls.at(-1).p.text,'සිංහල ABC');
+ await action({cmd:'text',text:'a\nb'},400);
+ await action({cmd:'text',text:'a'.repeat(1025)},400);
+ await action({cmd:'window',op:'kill',handle:2,pid:3},400);
+ await action({cmd:'window',op:'close',handle:-1,pid:3},400);
+ for(const op of ['minimize','restore','close'])await action({cmd:'window',op,handle:2,pid:3});
+ for(const cmd of ['tasks','trim'])await action({cmd});
+ await action({cmd:'link',url:'https://youtu.be/example?t=81s'});
+ assert.equal(calls.at(-1).p.url,'https://youtu.be/example?t=81s');
+ await action({cmd:'link',url:'javascript:alert(1)'},400);
 });

@@ -76,8 +76,97 @@ class Bridge {
         keybd_event(code,0,0,UIntPtr.Zero);keybd_event(code,0,2,UIntPtr.Zero);
         if(ctrl)keybd_event(17,0,2,UIntPtr.Zero);
     }
+    [StructLayout(LayoutKind.Sequential)] struct Keyboard { public ushort vk,scan; public uint flags,time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] struct Mouse { public int x,y; public uint data,flags,time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Explicit)] struct Payload {
+        [FieldOffset(0)] public Keyboard keyboard;
+        [FieldOffset(0)] public Mouse mouse;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public Payload payload; }
+    [DllImport("user32.dll")] static extern uint SendInput(uint count,Input[] inputs,int size);
+    static bool TypeText(string text){
+        if(text.Length==0||text.Length>1024||text.Any(Char.IsControl))throw new ArgumentException();
+        var events=new Input[text.Length*2];
+        for(int i=0;i<events.Length;i++){
+            events[i].type=1;
+            events[i].payload.keyboard.scan=text[i/2];
+            events[i].payload.keyboard.flags=i%2==0?4u:6u;
+        }
+        if(SendInput((uint)events.Length,events,Marshal.SizeOf(typeof(Input)))!=events.Length)throw new InvalidOperationException();
+        return true;
+    }
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint cmd);
+    [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h,uint msg,IntPtr wParam,IntPtr lParam);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint rights,bool inherit,int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr process);
+    [DllImport("psapi.dll")] static extern bool EmptyWorkingSet(IntPtr process);
+    class TaskWindow {
+        public int pid;
+        public string app;
+        public long handle,bytes;
+        public bool minimized;
+    }
+    static List<TaskWindow> Tasks(){
+        var result=new List<TaskWindow>();
+        int session;
+        using(var self=Process.GetCurrentProcess())session=self.SessionId;
+        foreach(var w in Windows()){
+            IntPtr h=new IntPtr(w.handle);
+            if(GetWindow(h,4)!=IntPtr.Zero)continue;
+            int pid;GetWindowThreadProcessId(h,out pid);
+            try{
+                using(var p=Process.GetProcessById(pid)){
+                    if(p.SessionId!=session||p.ProcessName!=w.app)continue;
+                    switch(w.app.ToLowerInvariant()){
+                        case "explorer":case "omnilink":case "bridge":case "applicationframehost":
+                        case "startmenuexperiencehost":case "textinputhost":case "shellexperiencehost":
+                        case "searchhost":case "taskmgr":case "dwm":case "systemsettings":continue;
+                    }
+                    result.Add(new TaskWindow{pid=pid,handle=w.handle,app=w.app,bytes=p.WorkingSet64,minimized=IsIconic(h)});
+                }
+            }catch(ArgumentException){}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+        }
+        return result.OrderByDescending(w=>w.bytes).ToList();
+    }
+    static bool ChangeWindow(Map data){
+        var w=Tasks().Single(v=>v.pid==Convert.ToInt32(data["pid"])&&v.handle==Convert.ToInt64(data["handle"]));
+        var h=new IntPtr(w.handle);
+        int pid;GetWindowThreadProcessId(h,out pid);
+        if(pid!=w.pid)throw new InvalidOperationException();
+        switch((string)data["op"]){
+            case "restore":if(w.minimized)ShowWindowAsync(h,9);SetForegroundWindow(h);return true;
+            case "minimize":return ShowWindowAsync(h,6);
+            case "close":return PostMessageW(h,0x10,IntPtr.Zero,IntPtr.Zero);
+            default:throw new ArgumentException();
+        }
+    }
+    static object Trim(){
+        int eligible=0,changed=0;long bytes=0;
+        foreach(var group in Tasks().GroupBy(w=>w.pid)){
+            if(!group.All(w=>w.minimized))continue;
+            eligible++;
+            var handle=OpenProcess(0x0100|0x1000,false,group.Key);
+            if(handle==IntPtr.Zero)continue;
+            try{
+                using(var p=Process.GetProcessById(group.Key)){
+                    if(p.ProcessName!=group.First().app||!group.All(w=>IsIconic(new IntPtr(w.handle))))continue;
+                    long before=p.WorkingSet64;
+                    if(!EmptyWorkingSet(handle))continue;
+                    changed++;p.Refresh();bytes+=Math.Max(0L,before-p.WorkingSet64);
+                }
+            }catch(ArgumentException){}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+            finally{CloseHandle(handle);}
+        }
+        return new {eligible=eligible,changed=changed,bytes=bytes};
+    }
     static object Run(Map data){
         switch((string)data["cmd"]){
+            case "text":return TypeText((string)data["text"]);
+            case "tasks":return Tasks();
+            case "window":return ChangeWindow(data);
+            case "trim":return Trim();
             case "status":
                 var drive=new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory));
                 var net=System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()

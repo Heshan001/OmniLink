@@ -48,8 +48,6 @@ i{width:7px;height:7px;background:#17bb81;border-radius:100%;display:inline-bloc
 .devicebar,.file{justify-content:start;width:100%;padding:14px 0;text-align:left}.devicebar+.devicebar,.file+.file{border-top:1px solid var(--low)}.devicebar>div,.file>div,.banner>div{min-width:0;flex:1}
 .devicebar b,.file b,.file small{display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.devicebar small,.file small{margin-top:5px;font-weight:450}
 #meters{display:grid;grid-template-columns:repeat(3,1fr);gap:34px}
-.meter{display:grid;grid-template-columns:1fr auto;row-gap:10px}.meter span{display:flex;align-items:center;gap:7px;color:var(--muted)}.meter div{height:6px;border-radius:8px;background:var(--low);grid-column:1/-1;overflow:hidden}
-.meter em{display:block;height:100%;background:var(--c);border-radius:9px;transition:width .6s}
 .banner .tile{width:58px;height:58px;border-radius:19px}.banner p{margin-top:5px}.banner{gap:18px}.flex>*{flex:1}
 #pad{min-height:255px;height:36vh;touch-action:none;user-select:none;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;color:var(--muted);margin:18px 0;border-radius:20px;border:1px solid var(--low);background:radial-gradient(#748bb433 1px,transparent 1px) 0 0/16px 16px}
 .keyrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:14px}.keyrow button{border-radius:14px;padding:6px}
@@ -82,8 +80,47 @@ aside,.desktophead{display:none}.mobilebrand{display:block!important}header{marg
 .copy{width:100%;padding:20px}.copy h2{font-size:23px;max-width:53%;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin:14px 0 8px}
 .copy p{font-size:12px;gap:4px;max-width:54%;flex-wrap:wrap}.copy p span,.copy p svg:first-child{display:none}.copy p{font-size:0}.copy p svg{display:none}.copy p:after{content:attr(data-host);font-size:12px;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .tools{gap:9px}.pairtop{padding:0 14px;min-height:38px;font-size:13px}.tools .round{width:37px;height:37px}.brand{gap:8px}.badge{font-size:11px;padding:5px 10px}
-#meters{gap:12px}.meter{grid-template-columns:1fr;gap:6px}.meter span{font-size:12px}.meter strong{font-size:19px}.banner{flex-wrap:wrap;gap:12px}.banner p,.approval p{font-size:13px}.banner button,.approval>div{width:100%}.approval{flex-wrap:wrap;justify-content:end}.dropzone{min-height:138px}
+#meters{gap:12px}.banner{flex-wrap:wrap;gap:12px}.banner p,.approval p{font-size:13px}.banner button,.approval>div{width:100%}.approval{flex-wrap:wrap;justify-content:end}.dropzone{min-height:138px}
 .panel+.panel:not(.columns>section),.stats{margin-top:15px}.panel{border-radius:23px}
 }
 @media(max-width:410px){#shell{padding-left:13px;padding-right:13px}.quick{font-size:11px}.copy{padding:17px}.devices{height:135px;top:10px}.panel{padding:16px}.section h2{font-size:18px}.pairtop{font-size:12px;gap:4px;padding:0 10px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.dial{text-align:center;min-width:0}
+.gauge{position:relative;width:min(100%,122px);aspect-ratio:1;display:grid;place-items:center;margin:0 auto}
+.gauge svg:first-child{width:100%;height:100%;transform:rotate(120deg);position:absolute;inset:0}
+.gauge circle{fill:none;stroke:var(--low);stroke-width:8;stroke-linecap:round}
+.gauge circle+circle{stroke:var(--c);}
+.gauge circle:first-child{stroke-dasharray:100 120}
+.gauge svg+strong{font-size:clamp(16px,4.5vw,25px);font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.gauge svg:last-child{position:absolute;bottom:9%;color:var(--c)}
+.night .dial{--c:color-mix(in srgb,var(--base),var(--accent) 23%)}
+.dial small{display:block;margin-top:3px;font-size:12px}
+.activity{max-width:530px;margin:20px auto 0}
+.activity button,.task button{padding:0 6px;font-size:13px}
+.task{border-top:1px solid var(--low);padding:14px 0}
+.task .row{margin-bottom:5px}.task .flex{margin-top:12px}.task b{overflow-wrap:anywhere}
+.tabs{background:var(--low);padding:4px;display:flex;border-radius:18px;gap:4px;margin-bottom:20px}
+.tabs button{flex:1;color:var(--muted);height:42px;border-radius:15px}
+.tabs .picked{color:var(--accent);background:var(--tone);box-shadow:0 3px 9px #2039671a,inset 0 1px var(--edge)}
+.controller{max-width:890px;margin:auto}
+.controller small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.controller .text{flex-shrink:0}
+#board{margin:14px auto 23px;display:grid;gap:8px;user-select:none;-webkit-user-select:none;touch-action:none;-webkit-touch-callout:none}
+.keyline{display:flex;gap:clamp(4px,.7vw,9px);justify-content:center}
+.keyline:nth-child(4){padding-inline:5%}
+.cap{position:relative;flex:1;min-width:0;height:clamp(43px,5.7vh,56px);border-radius:10px;background:linear-gradient(var(--edge),transparent),var(--tone);box-shadow:0 2px 0 #47608c50,0 3px 6px #28488117,inset 0 1px var(--edge);font-weight:500;font-size:21px;transition:transform .08s,box-shadow .08s}
+.cap.mod,.cap.space,.cap.return{font-size:14px;font-weight:600}
+.cap.mod{background:var(--low);flex:1.48}.cap.space{flex:4}.cap.return{flex:2.4}
+.keyline:first-child .cap{height:34px;font-size:15px;color:var(--muted)}
+.keyline:nth-child(5) .mod{font-size:18px}
+.cap.return,.cap.lit,.cap.pressed,.cap:active{color:white;background:#166aec}
+.cap.pressed,.cap:active{transform:translateY(2px) scale(.96);box-shadow:inset 0 2px 3px #18377a55}
+.cap.pressed:not(.mod,.space,.return)::after{content:attr(data-char);position:absolute;bottom:98%;background:#166aec;min-width:128%;height:110%;border-radius:12px;display:grid;place-items:center;font-size:27px;box-shadow:0 -4px 15px #12376919;z-index:1}
+@media(max-width:540px){
+ .controller{padding:12px 10px}.controller .tabs{margin-bottom:16px}
+ #board{margin-inline:-14px;gap:7px}.cap{border-radius:7px;font-size:19px}
+ .cap.mod,.cap.space,.cap.return{font-size:12px}
+ #meters{gap:5px}.activity{gap:6px}.activity button{gap:5px;font-size:12px}
+ .dial small{font-size:11px}.gauge svg:last-child{width:14px}
+}
+@media(prefers-reduced-motion:reduce){.cap.pressed,.cap:active{transform:none}}

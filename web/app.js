@@ -1,10 +1,10 @@
 import {icon as I} from './icons.js';
-import {seal,unseal} from './vault.js';
+import {encryptFile,readFile,sealedSize} from './vault.js';
 const $=s=>document.querySelector(s), shell=$('#shell'),modal=$('#sheet');
 const pages={home:'Overview',transfer:'Transfers',remote:'Remote',work:'Workspaces',auto:'Automations',vault:'Vault',settings:'Settings',more:'More'};
 const labels={mute:'Mute / unmute',play:'Play / pause',hide:'Hide windows',lock:'Lock PC',layout:'Restore layout'};
 const t=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
+const fmt=n=>n>=2**30?(n/2**30).toFixed(2)+' GB':n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
 const time=n=>new Date(n).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 const native=window.webkit?.messageHandlers?.omni;
 const hash=new URLSearchParams(location.hash.slice(1));
@@ -17,7 +17,7 @@ function notice(msg){$('#toast').textContent=msg;$('#toast').classList.add('on')
 async function api(route,b={},binary=false){
  const r=await fetch('/'+route,{method:'POST',headers:{'X-Omni':'1',Authorization:'Bearer '+(token||''),'Content-Type':'application/json'},body:JSON.stringify(b)});
  if(!r.ok){const err=Error((await r.json()).error);err.status=r.status;throw err}
- return binary?r.arrayBuffer():r.json();
+ return binary?r.body:r.json();
 }
 const btn=(a,txt,ic='',cls='soft',extra='')=>`<button type="button" class="${cls}" data-a="${a}" ${extra}>${ic?I(ic,18):''}${txt}</button>`;
 const tile=(ic,c='blue',size=22)=>`<span class="tile ${c}">${I(ic,size)}</span>`;
@@ -48,14 +48,59 @@ function frame(){
 }
 function quick(id,label,ic,color){return `<button class="quick glass" data-a="${id}">${tile(ic,color,23)}<b>${label}</b>${I('right',16)}</button>`}
 function metrics(){
- const m=[['cpu','CPU',state.cpu+'%',state.cpu,'blue'],['grid','Memory',state.ram+'%',state.ram,'violet'],['drive','Storage',state.win.disk==null?'—':state.win.disk+'%',state.win.disk||0,'teal']];
- return m.map(([ic,txt,val,pct,c])=>`<div class="meter ${c}"><span>${I(ic,16)}${txt}</span><strong>${val}</strong><div><em style="width:${pct}%"></em></div></div>`).join('');
+ const m=[['cpu','CPU',state.cpu,'blue','In use'],['grid','RAM',state.ram,'violet',fmt(state.ramFree)+' free'],['drive','Disk',state.win.disk,'teal',state.win.freeGB==null?'Unavailable':state.win.freeGB+' GB free']];
+ return m.map(([ic,txt,pct,c,detail])=>`<div class="dial ${c}">
+ <div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42" pathLength="120"/><circle cx="50" cy="50" r="42" pathLength="120" stroke-dasharray="${pct||0} 120"/></svg>
+ <strong>${pct==null?'—':pct+'%'}</strong>${I(ic,16)}</div><b>${txt}</b><small>${detail}</small></div>`).join('');
+}
+async function tasks(){
+ const {result}=await api('action',{cmd:'tasks'});
+ const rows=result.map(w=>{
+  const id=w.pid+':'+w.handle;
+  return `<div class="task"><div class="row"><b>${t(w.app)}</b><small>${fmt(w.bytes)}</small></div>
+  <small>PID ${w.pid} · ${w.minimized?'Minimized':'Open'}</small>
+  <div class="flex">${w.minimized?btn('restoreWindow:'+id,'Restore'):btn('minimize:'+id,'Minimize')}${btn('closeWindow:'+id,'Close','','danger')}</div></div>`;
+ });
+ sheet('Task manager',`<div class="row"><small>Window owners · RAM per process</small>${btn('tasks','Refresh','','text')}</div>${rows.join('')||'<p>No eligible windows open.</p>'}`);
+}
+function floating(){
+ return window.OmniAndroid?.bubble?btn('bubble',window.OmniAndroid.floating()?'Hide floating button':'Enable floating button','link','soft wide'):'';
+}
+let pendingLink;
+function reviewPending(){
+ if(pendingLink&&state&&!uploading&&!modal.open){
+  const link=pendingLink;pendingLink=null;showLink(link);
+ }
+}
+window.omniReview=value=>{pendingLink=value;reviewPending()};
+modal.addEventListener('close',reviewPending);
+function youtube(u){return /(^|\.)(youtube\.com|youtu\.be)$/i.test(u.hostname)}
+function showLink(value=''){
+ let u;try{u=new URL(value)}catch{}
+ sheet(u&&youtube(u)?'Watch on PC?':'Continue on PC',`<p>${value?'Open this link on <b>'+name('pc')+'</b>?':window.OmniAndroid?.bubble?'In YouTube or your browser, tap <b>Share → OmniLink</b>. You can also paste a link here.':'Paste a website or video link to open in your PC browser.'}</p>
+ <label>${u?t(u.hostname):'Website or video URL'}<input id="value" type="url" value="${t(value)}" placeholder="https://" autocomplete="off"></label>
+ <label id="startLabel" hidden>Start at (optional)<input id="timestamp" placeholder="mm:ss or h:mm:ss" inputmode="text"></label>
+ ${btn('open','Open on PC','link','primary wide')}
+ ${window.OmniAndroid?.bubble?'<p>Copy a link, then tap the floating button to review it. Drag to move or hold to hide.</p>'+floating():''}`);
+ const update=()=>{try{$('#startLabel').hidden=!youtube(new URL($('#value').value))}catch{$('#startLabel').hidden=true}};
+ $('#value').oninput=update;update();
+}
+function linkValue(){
+ let u;
+ try{u=new URL($('#value').value)}catch{throw Error('Enter a complete website or video URL.')}
+ const stamp=$('#timestamp').value.trim();
+ if(youtube(u)&&stamp){
+  if(!/^(?:\d+:)?\d{1,3}:[0-5]\d$/.test(stamp))throw Error('Enter a time like 2:35 or 1:02:35.');
+  const seconds=stamp.split(':').reduce((acc,s)=>acc*60+Number(s),0);
+  u.searchParams.delete('start');u.searchParams.set('t',seconds+'s');
+ }
+ return u.href;
 }
 function devices(){
  if(!others().length)return `<div class="empty">${tile('devices','blue',30)}<b>No devices paired</b><p>${state.live?'Scan the code on this PC to connect your phone.':'Try pairing in a second tab on this PC.'}</p>${btn('pair','Pair device','qr','soft')}</div>`;
  return others().map(d=>`<div class="devicebar">${tile(d.id==='pc'?'display':'phone',d.online?'teal':'blue')}<div><b>${t(d.name)}</b><small>${d.online?'<i></i>Online':'Offline'} · ${d.type}${d.battery!=null?' · '+d.battery+'%':''}</small></div>${btn('send:'+d.id,'','send','round','aria-label="Send files"')}</div>`).join('');
 }
-function list(vault=false,n=150){
+function list(vault=false,n=Infinity){
  const rows=state.files.filter(f=>f.vault===vault).slice(0,n);
  if(!rows.length)return `<button class="dropzone" data-a="${vault?'protect':'send'}">${tile(vault?'lock':'drop',vault?'violet':'blue',25)}<b>${vault?'Protect a file':'Drop files here'}</b><span>${vault?'Encrypt before sending':'or click to browse'}</span></button>`;
  return rows.map(f=>`<button class="file" data-a="file:${f.id}">${tile(f.vault?'lock':'file',f.vault?'violet':'blue',19)}<div><b>${t(f.name)}</b><small>${fmt(f.bytes)} · ${f.from===state.me?'To '+f.to.map(name).join(', '):'From '+name(f.from)}</small></div><small>${time(f.at)}</small>${I('right',15)}</button>`).join('');
@@ -66,10 +111,10 @@ function home(){
  <div class="copy"><span class="badge"><i></i>${state.live?state.owner?(cnt?'Connected':'Ready to connect'):'Connected':'Local preview'}</span>
  <h2>${t(pretty(pc.name))}</h2><p data-host="${t(pc.name)}">${I('display',16)} Windows <span>·</span>${I('wifi',16)} ${state.live?t(state.ip):'Local network'}</p>
  <div class="heroactions">${btn('send','Send files','send','primary')}${btn('go:remote','Remote','remote','clear')}</div></div></section>
- ${h('Quick actions')}<div class="shortcuts">${quick('link','Open link','link','blue')+quick('capture','Save layout','work','violet')+quick('hide','Hide windows','eye','teal')+quick('lock','Lock PC','lock','orange')}</div>
+ ${h('Quick actions')}<div class="shortcuts">${quick('link','Open link','link','blue')+quick('capture','Save positions','work','violet')+quick('hide','Hide windows','eye','teal')+quick('lock','Lock PC','lock','orange')}</div>
  <div class="columns"><section class="glass panel">${h('Recent transfers',btn('go:transfer','View all','right','text end'))}${list(false,3)}</section>
  <section class="glass panel">${h('Devices','<span class="counter">'+cnt+' online</span>')}${devices()}</section></div>
- <section class="glass panel stats">${h('PC activity','<small>'+state.ramGB+' GB RAM</small>')}<div id="meters">${metrics()}</div></section>`
+ <section class="glass panel stats">${h('PC activity','<small>'+state.ramGB+' GB RAM</small>')}<div id="meters">${metrics()}</div><div class="flex activity">${btn('tasks','Task manager','grid')+btn('trim','Free up RAM','cpu')}</div></section>`
 }
 function render(){
  const body=$('#body');if(!body||!state)return;
@@ -84,17 +129,63 @@ function render(){
  case 'vault':body.innerHTML=banner()+panel(h('Protected files')+list(true));break;
  case 'work':body.innerHTML=banner()+panel(h('Saved layouts')+(state.layouts.map(l=>row('work',t(l.name),l.count+' windows',btn('restore:'+l.id,'Restore')+del('layouts',l.id))).join('')||'<p>Open the windows you need, arrange them, then choose Save layout.</p>'));break;
  case 'auto':body.innerHTML=banner()+panel(h('Rules')+(state.rules.map(r=>row('auto',labels[r.cmd],r.result||(r.trigger?'When '+t(r.trigger)+' becomes active':new Date(r.when).toLocaleString()),del('rules',r.id))).join('')||'<p>No rules scheduled.</p>'));break;
- case 'remote':body.innerHTML=remote();touchpad();break;
- case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+row('vault','OmniLink 0.1','Open source · MIT · Local network only',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
+ case 'remote':body.innerHTML=remote();touchpad();keyboard();break;
+ case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+floating()+row('vault','OmniLink 0.2','Open source · MIT · Local network only',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
  case 'more':body.innerHTML=panel(h('Tools')+['work','auto','settings'].map(nav).join(''));break;
  }
  last=JSON.stringify([state.files,state.devices,state.layouts,state.rules]);
 }
+let showTyping=false,queue=Promise.resolve();
+function sendKey(data){
+ queue=queue.then(()=>api('action',data)).catch(error);
+ return queue;
+}
+function keyboard(){
+ const board=$('#board');
+ let symbols=false,shift=0,repeat,delay;
+ function paint(){
+  const k=(value,label=value,cls='',alt='')=>`<button type="button" class="cap ${cls}" data-char="${t(value)}" aria-label="${t(alt||label)}">${t(label)}</button>`;
+  const row=content=>'<div class="keyline">'+content+'</div>';
+  const letters=str=>[...str].map(char=>k(shift?char.toUpperCase():char)).join('');
+  const mod=(key,label,alt)=>k(key,label,'mod',alt);
+  const sh=k('shift',shift===2?'⇪':'⇧',shift?'mod lit':'mod',shift===2?'Caps lock on':'Shift');
+  board.innerHTML=row(['escape','tab','left','up','down','right'].map((v,i)=>mod(v,['Esc','Tab','←','↑','↓','→'][i],v)).join(''))+
+   row(letters('1234567890'))+
+   row(letters(symbols?'@#$%&*-+()':'qwertyuiop'))+
+   row(letters(symbols?'!?/:;"\\_=':'asdfghjkl'))+
+   row((symbols?mod('symbols','ABC','Letters'):sh)+letters(symbols?"[]{}<>~":'zxcvbnm')+mod('backspace','⌫','Backspace'))+
+   row(mod('symbols',symbols?'ABC':'#+=','Switch keyboard')+k(',')+k('space','space','space')+k('.')+k('enter','return','return'));
+ }
+ function press(key){
+  if(window.OmniAndroid?.haptic)window.OmniAndroid.haptic();
+  else native?.postMessage('haptic');
+  if(key==='shift'){shift=(shift+1)%3;paint();return}
+  if(key==='symbols'){symbols=!symbols;shift=0;paint();return}
+  sendKey(key.length===1?{cmd:'text',text:key}:{cmd:'key',key});
+  if(shift===1&&key.length===1){shift=0;paint()}
+ }
+ const stop=()=>{clearTimeout(delay);clearInterval(repeat)};
+ window.onblur=stop;
+ board.onpointerdown=e=>{
+  stop();const button=e.target.closest('[data-char]');
+  if(!button||e.button!==0)return;
+  const key=button.dataset.char;
+  button.classList.add('pressed');setTimeout(()=>button.classList.remove('pressed'),135);
+  board.setPointerCapture(e.pointerId);press(key);
+  if(['backspace','left','right','up','down'].includes(key))delay=setTimeout(()=>repeat=setInterval(()=>{if(!board.isConnected||document.hidden||modal.open)stop();else press(key)},100),440);
+ };
+ board.onpointerup=board.onpointercancel=board.onlostpointercapture=stop;
+ board.onclick=e=>{if(e.detail===0&&e.target.dataset.char)press(e.target.dataset.char)};
+ paint();
+}
 function remote(){
  const key=(key,title)=>btn('key:'+key,title,'','soft');
- return `<section class="panel glass"><div class="row"><h2>Trackpad</h2><span class="counter">${name('pc')}</span></div>
+ return `<section class="panel glass controller"><div class="tabs">${btn('padmode','Trackpad','mouse',showTyping?'':'picked')+btn('typing','Keyboard','',showTyping?'picked':'')}</div>
+ <div ${showTyping?'hidden':''}><div class="row"><h2>Trackpad</h2><span class="counter">${name('pc')}</span></div>
  <div id="pad">${I('mouse',30)}<span>Slide to move · Tap to click</span></div>
- <div class="flex">${btn('click:left','Left click')+btn('click:right','Right click')}</div>
+ <div class="flex">${btn('click:left','Left click')+btn('click:right','Right click')}</div></div>
+ <div ${showTyping?'':'hidden'}><div class="row"><small id="targetApp">Typing in ${t(state.win.app||name('pc'))}</small>${btn('compose','Type or paste','','text')}</div>
+ <div id="board"></div></div>
  <div class="keyrow">${[['previous','Prev'],['play','Play / pause'],['next','Next'],['volDown','Vol −'],['mute','Mute'],['volUp','Vol +']].map(x=>key(...x)).join('')}</div></section>
  <section class="glass panel">${h('Dynamic controls')}<div id="keys">${keys()}</div></section>`;
 }
@@ -126,9 +217,12 @@ async function refresh(force=false){
   const prev=state?.win.app;
   state=await api('state',{battery});
   if(offline){offline=false;notice('Connected again')}
-  if(!$('#body'))frame();
+  if(!$('#body')){frame();window.OmniAndroid?.ready?.()}
   else if(force||last!==JSON.stringify([state.files,state.devices,state.layouts,state.rules])&&page!=='remote')render();
   else if($('#meters'))$('#meters').innerHTML=metrics();
+  const overlay=$('[data-a=bubble]');
+  if(overlay&&window.OmniAndroid?.bubble)overlay.lastChild.textContent=window.OmniAndroid.floating()?'Hide floating button':'Enable floating button';
+  if($('#targetApp'))$('#targetApp').textContent='Typing in '+(state.win.app||state.devices[0].name);
   if($('#keys')&&prev!==state.win.app)$('#keys').innerHTML=keys();
   const request=state.pending[0];
   $('#alert').innerHTML=request?`<div class="approval glass"><div><b>${t(request.name)} · ${request.pin}</b><p>Match the code. Allow file access and PC controls only for your own device.</p></div>${btn('deny:'+request.id,'Deny')+btn('approve:'+request.id,'Allow','','primary')}</div>`:'';
@@ -157,7 +251,7 @@ function chooseFiles(vault=false,preset='',dropped=[]){
  const selected=preset||localStorage.target;
  const pick=targets.find(d=>d.id===selected)||targets[0];
  sheet(vault?'Protect a file':'Send files',`<label class="pick">${I(vault?'vault':'drop',26)}<span id="selection">${files.length?t(files[0].name):'Choose files'}</span><input type="file" id="upload" multiple></label>
- <small>Up to ${vault?'32':'128'} MB per file · Stored on this PC until removed</small>
+ <small>Keep OmniLink open · Stored on this PC until removed</small>
  ${vault?'<label>Passphrase<input type="password" autocomplete="new-password" id="pass" placeholder="12 characters minimum"></label><label>Confirm passphrase<input type="password" autocomplete="new-password" id="repeat"></label><p>Save your passphrase separately. Lost passphrases cannot be recovered. File names are visible.</p>':
  '<label>Send to</label>'+targets.map(d=>`<label class="option"><input type="checkbox" name="to" value="${d.id}" ${d.id===pick.id?'checked':''}>${I(d.id==='pc'?'display':'phone')}${d.id===state.me?'Save on this PC':t(d.name)}<small>${d.online?'Online':'Queue'}</small></label>`).join('')}
  <progress hidden></progress>${btn(vault?'encrypt':'upload',vault?'Encrypt & save':'Send files',vault?'vault':'send','primary wide')}`);
@@ -169,7 +263,6 @@ async function sendFiles(vault){
  if(!to.length||!files.length)throw Error('Choose files and a recipient.');
  const pass=$('#pass')?.value;
  if(vault&&pass!==$('#repeat').value)throw Error('Passphrases do not match.');
- if(files.some(f=>!f.size||f.size>(vault?32:128)*1024**2))throw Error('Check file sizes. Empty files are not supported.');
  uploading=true;
  const bar=$('progress');bar.hidden=false;bar.max=files.length;
  modal.querySelectorAll('button,input').forEach(x=>x.disabled=true);
@@ -177,32 +270,74 @@ async function sendFiles(vault){
   for(let i=0;i<files.length;i++){
    const f=files[i], params=new URLSearchParams({name:f.name});
    to.forEach(id=>params.append('to',id));if(vault)params.set('vault','1');
-   const body=vault?await seal(await f.arrayBuffer(),pass):f;
-   await new Promise((ok,fail)=>{
-    const req=new XMLHttpRequest();req.open('POST','/upload?'+params);
-    req.setRequestHeader('Authorization','Bearer '+token);req.setRequestHeader('X-Omni','1');
-    req.upload.onprogress=e=>{if(e.lengthComputable)bar.value=i+e.loaded/e.total};
-    req.onload=()=>req.status===200?ok():fail(Error('Transfer failed. Check available space.'));
-    req.onerror=()=>fail(Error('Connection lost. Try again.'));req.send(body);
-   });
+   const total=vault?sealedSize(f.size):f.size;
+   params.set('total',total);
+   let id,offset=0;
+   try{
+    for await(const data of vault?encryptFile(f,pass):slices(f)){
+     const query=id?new URLSearchParams({id,offset}):params;
+     const r=await fetch('/upload?'+query,{method:'POST',headers:{Authorization:'Bearer '+token,'X-Omni':'1'},body:data});
+     const result=await r.json();
+     if(!r.ok)throw Error(result.error);
+     id=result.id;offset+=data.size??data.byteLength;
+     bar.value=i+(total?offset/total:1);
+    }
+   }catch(e){if(id)api('cancel',{id}).catch(()=>{});throw e}
   }
   files=[];modal.close();notice(vault?'Saved in vault':'Files ready on the receiving device');await refresh(true);
- }finally{uploading=false;modal.querySelectorAll('button,input').forEach(x=>x.disabled=false)}
+ }finally{uploading=false;modal.querySelectorAll('button,input').forEach(x=>x.disabled=false);reviewPending()}
 }
-function saveFile(data,n){
- if(window.OmniAndroid||native){
-   const bytes=new Uint8Array(data);
-   const call=(op,value)=>native?native.postMessage({op,value}):window.OmniAndroid.file(op,value);
-   call('begin',n);
-   for(let i=0;i<bytes.length;i+=32768)call('chunk',btoa(String.fromCharCode(...bytes.subarray(i,i+32768))));
-   call('finish','');modal.close();return;
+function* slices(f){
+ for(let i=0;i<Math.max(f.size,1);i+=4*2**20)yield f.slice(i,i+4*2**20);
+}
+let ack;
+window.omniAck=ok=>ack?.(ok);
+async function output(op,value=''){
+ let ok;
+ if(native){
+  ok=await new Promise(resolve=>{
+   const timeout=setTimeout(()=>resolve(false),30000);
+   ack=result=>{clearTimeout(timeout);resolve(result)};
+   native.postMessage({op,value});
+  });
+  ack=null;
+ }else ok=window.OmniAndroid.file(op,value);
+ if(!ok)throw Error('Could not write the file. Check available device storage.');
+}
+async function download(f){
+ if(uploading)return;
+ uploading=true;
+ const phone=native||window.OmniAndroid,pass=$('#pass')?.value;
+ const bar=document.createElement('progress');bar.max=f.bytes||1;modal.append(bar);
+ modal.querySelectorAll('button,input').forEach(b=>b.disabled=true);
+ let writer,started=false;
+ try{
+  if(phone){await output('begin',f.name);started=true}
+  else if(window.showSaveFilePicker)writer=await (await window.showSaveFilePicker({suggestedName:f.name})).createWritable();
+  const data=await api('file',{id:f.id},true),fallback=[];
+  for await(const bytes of readFile(data,f.bytes,pass)){
+   if(phone){
+    for(let i=0;i<bytes.length;i+=32768)await output('chunk',btoa(String.fromCharCode(...bytes.subarray(i,i+32768))));
+   }else if(writer)await writer.write(bytes);
+   else fallback.push(bytes);
+   bar.value+=bytes.length;
+  }
+  if(phone)await output('finish');
+  else if(writer)await writer.close();
+  else{
+   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(fallback));
+   a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  }
+  modal.close();
+ }catch(e){
+  if(started)await output('abort').catch(()=>{});
+  if(writer)await writer.abort().catch(()=>{});
+  if(e.name!=='AbortError')throw e;
+ }finally{
+  bar.remove();uploading=false;
+  modal.querySelectorAll('button,input').forEach(b=>b.disabled=false);
+  reviewPending();
  }
- const file=new File([data],n,{type:'application/octet-stream'});
- if(navigator.canShare?.({files:[file]})&&/Android|iPhone|iPad/.test(navigator.userAgent)){
-   sheet('Save a copy',`<p>${t(n)}</p>${btn('share','Save or share','down','primary wide')}`);
-   $('[data-a="share"]').onclick=()=>navigator.share({files:[file]}).then(()=>modal.close()).catch(error);return;
- }
- const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);modal.close()
 }
 function confirmAction(title,text,action){sheet(title,`<p>${text}</p>${btn(action,'Confirm','','primary wide')}`)}
 async function act(code){
@@ -212,7 +347,7 @@ async function act(code){
  if(a==='theme'){localStorage.theme=document.body.classList.toggle('night')?'night':'light';frame();return}
  if(a==='pair'){
   const q=await api('invite');
-  sheet('Pair a device',`<p>${state.live?'Use the same Wi-Fi. Scan with your phone camera or paste the pairing link into OmniLink.':'Preview mode is PC only. Open a second tab to test pairing.'}</p>
+  sheet('Pair a device',`<p>${state.live?'Use the same Wi-Fi. On your phone, open OmniLink → Scan QR code, or paste the link below.':'Preview mode is PC only. Open a second tab to test pairing.'}</p>
   <svg id="qr" viewBox="-4 -4 ${q.size+8} ${q.size+8}" shape-rendering="crispEdges"><path fill="#101a36" d="${q.d}"/></svg>
   <p>One use · Expires in 2 minutes</p>
   ${state.live?'<input aria-label="Pairing link" readonly value="'+t(q.url)+'">':'<a class="primary wide" href="'+t(q.url)+'" target="_blank" rel="noopener">Open test phone</a>'}`);return
@@ -220,6 +355,13 @@ async function act(code){
  if(['approve','deny'].includes(a)){await api('approve',{id:x,allow:a==='approve'});await refresh(true);return}
  if(a==='send'||a==='protect')return chooseFiles(a==='protect',x);
  if(['upload','encrypt'].includes(a))return sendFiles(a==='encrypt');
+ if(a==='typing'||a==='padmode'){showTyping=a==='typing';render();return}
+ if(a==='compose')return sheet('Type on PC',`<p>Focus a text field on your PC first. Use your phone keyboard for Sinhala or other languages.</p><input id="compose" maxlength="1024" placeholder="Type or paste a line" autocomplete="off">${btn('sendText','Send text','send','primary wide')}`);
+ if(a==='sendText'){
+  const text=$('#compose').value;if(!text)throw Error('Type a message first.');
+  await queue;await api('action',{cmd:'text',text});modal.close();return;
+ }
+ if(a==='key')return sendKey({cmd:'key',key:x});
  if(a==='custom'){
   const picked=(localStorage.getItem('keys-'+profile)||'').split(',');
   sheet(profile+' shortcuts','<p>Select actions for this profile. Clear all to use defaults.</p>'+Object.entries(window.keyOptions).map(([id,title])=>'<label class="option"><input name="keys" type="checkbox" value="'+id+'" '+(picked.includes(id)?'checked':'')+'>'+title+'</label>').join('')+btn('savekeys:'+profile,'Apply','','primary wide'));return;
@@ -239,8 +381,7 @@ async function act(code){
  }
  if(a==='download'){
   const f=state.files.find(v=>v.id===x);
-  const data=await api('file',{id:x},true);
-  saveFile(f.vault?await unseal(data,$('#pass').value):data,f.name);return
+  return download(f)
  }
  if(a==='remove')return confirmAction('Remove this file?','This removes the shared copy for all recipients.','erase:'+x);
  if(a==='forget')return confirmAction('Unpair device?','This device will lose access immediately.','revoke:'+x);
@@ -249,8 +390,22 @@ async function act(code){
  if(a==='fastlock'){localStorage.instantLock=localStorage.instantLock==='yes'?'no':'yes';render();return}
  if(a==='lock'&&localStorage.instantLock==='yes')return act('confirm:lock');
  if(a==='lock'||a==='hide')return confirmAction(a==='lock'?'Lock your PC?':'Hide windows?',a==='lock'?'Sign in on the PC to unlock it.':'Minimize regular windows on your PC.','confirm:'+a);
- if(a==='link')return sheet('Continue on PC',`<label>Website or video URL<input id="value" type="url" placeholder="https://" autocomplete="off"></label>${btn('open','Open on PC','link','primary wide')}`);
- if(a==='capture')return sheet('Save layout',`<p>Keep the windows you want to remember open on your PC.</p><label>Layout name<input id="value" maxlength="36" placeholder="My workspace"></label>${btn('snap','Save layout','work','primary wide')}`);
+ if(a==='link')return showLink();
+ if(a==='bubble'){window.OmniAndroid.bubble();modal.close();return}
+ if(a==='tasks')return tasks();
+ if(a==='trim')return confirmAction('Free up RAM?','Reduce the memory used by minimized apps. Your windows stay open. Memory can refill and apps may take longer to resume.','trimNow');
+ if(a==='trimNow'){
+  const {result:r}=await api('action',{cmd:'trim'});
+  sheet('Memory check',`<p>${r.changed?fmt(r.bytes)+' less in app working sets across '+r.changed+' of '+r.eligible+' eligible processes. RAM use can rise again.':r.eligible?'Windows could not trim the selected apps.':'Minimize an app on your PC first. No eligible apps found.'}</p>${btn('tasks','Task manager','grid','soft wide')}`);
+  await refresh();return;
+ }
+ if(a==='closeWindow')return confirmAction('Close this window?','Windows will ask the application (PID '+Number(x)+') to close. Check your PC for prompts to save unsaved work.','end:'+x+':'+y);
+ if(['end','minimize','restoreWindow'].includes(a)){
+  const {result}=await api('action',{cmd:'window',pid:Number(x),handle:Number(y),op:a==='end'?'close':a==='minimize'?'minimize':'restore'});
+  if(!result)throw Error('Windows declined this request.');
+  await new Promise(r=>setTimeout(r,400));return tasks();
+ }
+ if(a==='capture')return sheet('Save window layout',`<p>Arrange your PC windows first, for example Chrome on the left and Word on the right. Save their positions and sizes here.</p><p>Choose <b>Workspaces → Restore</b> to move matching open windows back. Closed apps, files and tabs stay closed.</p><label>Layout name<input id="value" maxlength="36" placeholder="Study setup"></label>${btn('snap','Save positions','work','primary wide')}`);
  if(a==='timer'&&!state.live)throw Error('Open the Windows app to schedule rules.');
  if(a==='timer')return sheet('New rule',`<label>Run once<select id="trigger"><option value="time">After a delay</option><option value="app">When a PC app becomes active</option></select></label><label id="appLabel" hidden>App process name<input id="process" placeholder="chrome.exe" maxlength="50"></label><label>Action<select id="command">${Object.entries(labels).filter(([k])=>k!=='layout'||state.layouts.length).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')}</select></label><label id="layoutOption" hidden>Workspace<select id="layout">${state.layouts.map(l=>'<option value="'+l.id+'">'+t(l.name)+'</option>').join('')}</select></label><label id="delayLabel">Minutes from now<input type="number" id="minutes" min="1" max="1440" value="15"></label>${btn('schedule','Schedule','auto','primary wide')}`);
  let result;
@@ -260,12 +415,12 @@ async function act(code){
  else if(a==='stop'){await api('exit');token=null;modal.close();landing('Host stopped');return}
  else if(a==='delete')await api('delete',{group:x,id:y});
  else{
-  const command={open:{cmd:'link',url:$('#value')?.value},snap:{cmd:'capture',name:$('#value')?.value},restore:{cmd:'layout',layout:x},confirm:{cmd:x},key:{cmd:'key',key:x},click:{cmd:'pointer',button:x}}[a];
+  const command={open:{cmd:'link',url:a==='open'?linkValue():undefined},snap:{cmd:'capture',name:$('#value')?.value},restore:{cmd:'layout',layout:x},confirm:{cmd:x},click:{cmd:'pointer',button:x}}[a];
   if(!command)return;
   result=await api('action',command);
-  if(a==='key'||a==='click')return;
+  if(a==='click')return;
  }
- modal.close();notice(a==='restore'?result.result+' windows restored':'Done');await refresh(true);
+ modal.close();notice(a==='snap'?'Saved in Workspaces → Restore':a==='open'?'Link sent to PC':a==='restore'?result.result+' windows restored':'Done');await refresh(true);
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled)act(b.dataset.a).catch(error)});
 document.addEventListener('change',e=>{if(e.target.id==='command')$('#layoutOption').hidden=e.target.value!=='layout';

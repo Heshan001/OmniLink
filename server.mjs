@@ -48,7 +48,13 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
   const meta=path.join(local,'library.json'), helper=path.join(base,'build','Bridge.exe');
   let store=fs.existsSync(meta)?JSON.parse(fs.readFileSync(meta,'utf8')):{files:[],devices:[],layouts:[],rules:[]};
   function save(){fs.writeFileSync(meta+'.tmp',JSON.stringify(store));fs.renameSync(meta+'.tmp',meta)}
-  const admin=id(), waiting=new Map(), online=new Map(), transfers=new Set();
+  const admin=id(), waiting=new Map(), online=new Map(), transfers=new Map();
+  function discard(job){
+    transfers.delete(job.item.id);
+    fs.rmSync(job.dest,{force:true});
+  }
+  // An interrupted upload never appears in the library, even after a restart.
+  for(const file of fs.readdirSync(local))if(/^[\w-]{32}\.part$/.test(file))fs.rmSync(path.join(local,file),{force:true});
   const run=bridge||(live?nativeBridge(helper):async()=>{requireThat(false,'Open the Windows app to use PC controls',409)});
   let pc={name:os.hostname(),id:'pc',type:'Windows'}, sample=cpuSample(),cpu=0,win={},invite,fp,main,lan,ip,active=false;
   async function action(a){
@@ -80,6 +86,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
           save();
         }
       }
+      for(const job of transfers.values())if(!job.busy&&Date.now()-job.at>300000)discard(job);
       for(const [k,v] of waiting)if(v.expires<Date.now())waiting.delete(k);
     }finally{active=false}
   }
@@ -160,26 +167,49 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       if(route==='/state'){
         if(!owner&&Number.isFinite(b.battery)&&b.battery>=0&&b.battery<=100)user.battery=Math.round(b.battery);
         const devices=[{...pc,online:true},...store.devices.map(({secret,...d})=>({...d,online:now-online.get(d.id)<9500}))];
-        return reply({owner,live,me:user.id,ip:ip||'Local preview',devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramGB:Math.round(os.totalmem()/2**30),
+        return reply({owner,live,me:user.id,ip:ip||'Local preview',devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
           files:store.files.filter(visible).reverse(),pending:owner?[...waiting.values()].filter(v=>!v.token).map(({name,id,pin})=>({name,id,pin})):[],
           layouts:store.layouts.map(({id,name,items})=>({id,name,count:items.length})),rules:store.rules.slice(-30).reverse()});
       }
+      if(route==='/cancel'){
+        const job=transfers.get(b.id);
+        requireThat(job&&job.item.from===user.id&&!job.busy,'No pending transfer');
+        discard(job);return reply({ok:true});
+      }
       if(route==='/upload'){
-        const bytes=Number(req.headers['content-length']),to=[...new Set(url.searchParams.getAll('to'))];
-        requireThat(to.length&&to.every(v=>v==='pc'||store.devices.some(d=>d.id===v)),'Choose a paired device');
-        requireThat(Number.isSafeInteger(bytes)&&bytes>0&&bytes<=128*1024*1024,'Choose a file up to 128 MB',413);
-        requireThat(transfers.size<4&&store.files.length<1500,'Storage busy or full',409);
-        const item={id:id(),name:clean(url.searchParams.get('name'),120).replace(/[\\/:*?"|]/g,'_')||'File',bytes,from:user.id,to,at:now,vault:url.searchParams.has('vault'),received:[]};
-        const dest=path.join(local,item.id);
-        let written=0;
-        transfers.add(item.id);
+        const q=url.searchParams, size=Number(req.headers['content-length']);
+        requireThat(Number.isSafeInteger(size)&&size>=0,'Missing file size');
+        let job;
+        if(q.has('id')){
+          job=transfers.get(q.get('id'));
+          requireThat(job&&job.item.from===user.id&&!job.busy&&Number(q.get('offset'))===job.offset,'Transfer expired or out of order',409);
+          requireThat(size>0&&job.offset+size<=job.item.bytes,'Incorrect chunk size');
+        }else{
+          const bytes=q.has('total')?Number(q.get('total')):size,to=[...new Set(q.getAll('to'))];
+          requireThat(to.length&&to.every(v=>v==='pc'||store.devices.some(d=>d.id===v)),'Choose a paired device');
+          requireThat(Number.isSafeInteger(bytes)&&bytes>=size&&(size||!bytes)&&(!q.has('vault')||bytes>=52),'Invalid size');
+          const disk=fs.statfsSync(local);
+          requireThat(bytes<=disk.bavail*disk.bsize,'Not enough storage on the PC',507);
+          const item={id:id(),name:clean(q.get('name'),120).replace(/[\\/:*?"|]/g,'_')||'File',bytes,from:user.id,to,at:now,vault:q.has('vault'),received:[]};
+          job={item,dest:path.join(local,item.id+'.part'),offset:0};
+          transfers.set(item.id,job);
+        }
+        job.busy=true;
+        const {item,dest}=job;
+        req.setTimeout(120000,()=>req.destroy());
         try{
-          await pipeline(req,new Transform({transform(chunk,enc,cb){written+=chunk.length;cb(written>bytes?new Error('Size mismatch'):null,chunk)}}),fs.createWriteStream(dest,{flags:'wx'}));
-          requireThat(written===bytes&&(!item.vault||bytes>=52));
-          store.files.push(item);save();
-        }catch(e){store.files=store.files.filter(f=>f!==item);fs.rmSync(dest,{force:true});throw e}
-        finally{transfers.delete(item.id)}
-        return reply(item);
+          let written=0;
+          await pipeline(req,new Transform({transform(chunk,enc,cb){written+=chunk.length;cb(written>size?new Error('Size mismatch'):null,chunk)}}),fs.createWriteStream(dest,{flags:job.offset?'a':'wx'}));
+          requireThat(written===size&&(owner||store.devices.includes(user)));
+          job.offset+=written;job.at=Date.now();
+          if(job.offset<item.bytes)return reply({id:item.id,offset:job.offset});
+          fs.renameSync(dest,path.join(local,item.id));
+          transfers.delete(item.id);
+          store.files.push(item);
+          try{save()}catch(e){store.files.pop();fs.rmSync(path.join(local,item.id),{force:true});throw e}
+          return reply(item);
+        }catch(e){discard(job);requireThat(e.code!=='ENOSPC','PC storage full',507);throw e}
+        finally{job.busy=false}
       }
       if(route==='/file'||route==='/remove'){
         const f=store.files.find(f=>f.id===b.id&&visible(f));requireThat(f,'File unavailable',404);
@@ -195,8 +225,17 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
         if(['hide','lock','layout'].includes(b.cmd))return reply({result:await action(b)});
         if(b.cmd==='link'){
           let u;try{u=new URL(b.url)}catch{}
-          requireThat(u&&['http:','https:'].includes(u.protocol)&&!u.username&&!u.password&&u.href.length<2000,'Use an http or https link');
+          requireThat(u&&['http:','https:'].includes(u.protocol)&&!u.username&&!u.password&&u.href.length<=8192,'Use an http or https link');
           return reply({result:await run('link',{url:u.href})});
+        }
+        if(b.cmd==='text'){
+          requireThat(typeof b.text==='string'&&b.text.length>0&&b.text.length<=1024&&!/[\u0000-\u001f\u007f]/.test(b.text),'Use up to 1024 printable characters');
+          return reply({result:await run('text',{text:b.text})});
+        }
+        if(b.cmd==='tasks'||b.cmd==='trim')return reply({result:await run(b.cmd)});
+        if(b.cmd==='window'){
+          requireThat(['restore','minimize','close'].includes(b.op)&&Number.isSafeInteger(b.handle)&&b.handle>0&&Number.isInteger(b.pid)&&b.pid>0,'Select a running app');
+          return reply({result:await run('window',{op:b.op,handle:b.handle,pid:b.pid})});
         }
         if(b.cmd==='key'){
           requireThat(allowedKeys.includes(b.key),'Unsupported shortcut');return reply({result:await run('key',{key:b.key})});
