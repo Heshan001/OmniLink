@@ -2,9 +2,19 @@
 
 Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Windows runs the host and serves the same UI to the two phone clients.
 
-## Updating from 0.1
+## Updating to 0.3
 
 Stop the previous host from the tray. Extract the new Windows build to a fresh folder and update both mobile clients before using the new transfer protocol. If Android rejects a debug key mismatch, save any needed local files before uninstalling the old test APK and pairing the new build.
+
+## QuickSend Turbo
+
+Update both the PC and phone. Start with **Send files**. From 1,000,000,000 bytes per file, QuickSend uses 16 MiB blocks, samples batches with 1, 2 and up to 4 workers and backs off when more workers stop helping. A faster connection is not guaranteed. The dial shows measured MB/s and an estimated remaining time. Smaller transfers use one worker and 4 MiB blocks. The PC checks available space before starting each file. Phone clients check the selected destination when storage information is available.
+
+- **Resume** an interrupted upload by selecting the same unmodified file and same recipients on the same installation. If necessary, scan the new PC code and approve pairing again. The device identity is stored per PC address. Forgetting the device, reinstalling or changing addresses can break this association. Verified blocks are read locally again and skipped. PC upload checkpoints survive host restarts and expire after seven days of inactivity while the host runs. Under Transfers, discard unwanted partial uploads to reclaim space.
+- **Android** uses a data sync foreground service. Allow notifications to see transfer progress. Use a local, seekable file. Choose the destination before downloading. A stopped transfer may leave an incomplete document. Choose Save again and Resume if the document provider granted persistent access. Only resume into an untouched partial document. The app writes directly to that document. If the source cannot be read this way, use compatibility mode for sending.
+- **iOS 26** requests continued background processing for QuickSend and reports progress to the system Live Activity on supported devices. Keep the original bundle identifier when signing. Keep the app open when background processing is unavailable. Downloads appear in Files → On My iPhone → OmniLink after verification. Select Save again to resume a partial Turbo download. Use files available locally.
+- Keep the PC awake and connected. Android and iOS can interrupt background work. Force-quitting stops transfers. After a failed connection, select the file again to resume. Compatibility mode, Windows browser uploads and encrypted Vault transfers require the UI to stay running. Vault uses its own foreground transfer protocol without Turbo or recovery.
+- The local integration suite includes a 1 GB round trip, interruption, host restart, re-pair, altered input rejection and verification of the final bytes. Allow space for this test before running it. Measure speed and verify notifications, Live Activities, storage permissions and background behavior with your own phones.
 
 ## Run on Windows
 
@@ -49,7 +59,7 @@ On Windows the host uses loopback port 43780 and TCP 43781 on the first private 
 
 ## Data and limitations
 
-The Windows host keeps a library in %LOCALAPPDATA%\OmniLink. Choose a file and remove it from the host to delete the shared copy. Previously downloaded files are unaffected. Regular file contents are stored unencrypted. The vault encrypts on the sending device before upload. QuickSend and Vault send files in chunks without an app-imposed file size cap. Available space, file system limits and network reliability still apply. Allow room for a temporary phone copy when exporting. Edge supports streaming saves, while older browsers without a save picker may buffer a download. Keep the app open for transfer. Verify downloads before removing originals. A queued item is associated with the paired session, so re-send it to a new pairing if necessary.
+The Windows host keeps a library in %LOCALAPPDATA%\OmniLink. Choose a file and remove it from the host to delete the shared copy. Previously downloaded files are unaffected. Regular file contents are stored unencrypted. The vault encrypts on the sending device before upload. QuickSend and Vault send files in chunks without an app-imposed file size cap. Available space, file system limits and network reliability still apply. Allow room for a temporary phone copy when exporting Vault content. Edge supports streaming saves, while older browsers without a save picker may buffer a download. Verify downloads before removing originals. A queued item is associated with the paired session, so re-send it to a new pairing if necessary.
 
 These are development builds for trusted devices. The app has not been security audited. Automated tests exercise the network API, not a physical phone. Validate pairing, transfers, native controls and operating-system prompts on real devices before public distribution.
 

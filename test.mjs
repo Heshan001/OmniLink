@@ -195,3 +195,98 @@ test('paired keyboard, task manager and video links use bounded commands',async 
  assert.equal(calls.at(-1).p.url,'https://youtu.be/example?t=81s');
  await action({cmd:'link',url:'javascript:alert(1)'},400);
 });
+
+import {GB,Lanes,send} from './web/turbo.js';
+const checksum=data=>createHash('sha256').update(data).digest('hex');
+async function blockRequest(app,key,id,index,data,sha=data&&checksum(data)){
+ return fetch(app.url+'/turbo/'+(data?'put':'get')+'?id='+id+'&index='+index,{
+  method:'POST',headers:{'X-Omni':'1',Authorization:'Bearer '+key,...(data?{'X-Digest':sha}:{})},body:data
+ });
+}
+test('Turbo switches at 1 GB, scales up and backs off',async t=>{
+ const {app,req}=await fixture(t);
+ for(const bytes of [0,GB-1,GB]){
+  const v=await req('turbo/start',app.admin,{bytes,name:'data',to:['pc']});
+  assert.equal(v.block,bytes===GB?16*2**20:4*2**20);
+  await req('turbo/discard',app.admin,{id:v.id});
+ }
+ await req('turbo/start',app.admin,{bytes:Number.MAX_SAFE_INTEGER,name:'huge',to:['pc']},507);
+ const lanes=new Lanes();
+ assert.equal(lanes.width,1);lanes.sample(100);assert.equal(lanes.width,2);
+ lanes.sample(150);assert.equal(lanes.width,4);lanes.sample(120);assert.equal(lanes.width,2);
+});
+test('out-of-order blocks are authenticated, checked and committed exactly once',async t=>{
+ const {app,req,join}=await fixture(t);
+ const a=await join('A'),b=await join('B');
+ const {id,block}=await req('turbo/start',a.token,{bytes:4194307,name:'test.bin',to:['pc']});
+ const head=Buffer.alloc(block,14),tail=Buffer.from([2,4,6]);
+ const put=(i,data,key=a.token,sha)=>blockRequest(app,key,id,i,data,sha).then(r=>r.status);
+ assert.equal(await put(1,tail,b.token),404);
+ assert.equal(await put(1,tail,a.token,'0'.repeat(64)),422);
+ assert.equal(await put(1,tail),200);
+ assert.equal(await put(1,tail),200);
+ assert.equal(await put(1,Buffer.alloc(3)),409);
+ await req('turbo/finish',a.token,{id},409);
+ assert.equal(await put(0,head),200);
+ for(let n=0;n<2;n++)await req('turbo/finish',a.token,{id});
+ assert.equal((await req('state')).files.length,1);
+ assert.equal((await blockRequest(app,b.token,id,0)).status,404);
+ const r=await blockRequest(app,app.admin,id,1);
+ assert.equal(r.headers.get('x-digest'),checksum(tail));
+ assert.deepEqual(Buffer.from(await r.arrayBuffer()),tail);
+ await req('turbo/received',app.admin,{id});
+ assert.deepEqual((await req('state')).files[0].received,['pc']);
+});
+test('exactly 1 GB resumes verified blocks after host restart and re-pair',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'omni-resume-'));
+ let app=await start({port:0,dir});
+ const original=globalThis.fetch;
+ t.after(()=>{globalThis.fetch=original;app.stop();fs.rmSync(dir,{recursive:true,force:true})});
+ let sent=0;
+ globalThis.fetch=async(url,options)=>{
+  if(String(url).startsWith('/turbo/put')){sent+=options.body.byteLength;url=app.url+url}
+  return original(url,options);
+ };
+ const api=key=>async(route,b={})=>{
+  const r=await fetch(app.url+'/'+route,{method:'POST',headers:{'X-Omni':'1',Authorization:'Bearer '+key},body:JSON.stringify(b)});
+  const result=await r.json();assert.equal(r.status,200,route+' '+JSON.stringify(result));return result;
+ };
+ async function pair(){
+  const host=api(app.admin);
+  const {ticket}=await host('pair',{code:(await host('invite')).url.split('join=')[1],device:'12345678-1234-1234-1234-123456789012'});
+  const {id}=(await host('state')).pending[0];
+  await host('approve',{id,allow:true});
+  return (await host('check',{ticket})).token;
+ }
+ const old=await pair();
+ const block=16*2**20,expected=createHash('sha256');
+ const file={name:'One GB.bin',size:GB,lastModified:234,
+  slice(start,end){return {async arrayBuffer(){return Buffer.alloc(Math.min(GB,end)-start,start/block+1)}}}};
+ const cut=new AbortController();
+ await assert.rejects(send(file,['pc'],api(old),old,cut.signal,p=>{if(p.bytes>=block*3)cut.abort()}));
+ const completed=sent;
+ assert.ok(completed>=3*block&&completed<GB);
+ assert.equal((await api(old)('state')).files.length,0);
+ app.stop();app=await start({port:0,dir});
+ const token=await pair();
+ assert.notEqual(token,old);
+ assert.equal((await api(token)('state')).partial[0].bytes,completed);
+ await assert.rejects(send({...file,slice:()=>({arrayBuffer:async()=>Buffer.from('changed')})},['pc'],api(token),token,new AbortController().signal,()=>{}),/File changed/);
+ await send(file,['pc'],api(token),token,new AbortController().signal,()=>{});
+ assert.equal(sent,GB);
+ const state=await api(token)('state');
+ assert.equal(state.partial.length,0);assert.equal(state.files.length,1);
+ const ref={id:state.files[0].id};
+ const info=await api(token)('turbo/info',ref);
+ assert.equal(info.bytes,GB);
+ const actual=createHash('sha256');
+ for(let i=0;i*block<GB;i++){
+  const r=await blockRequest(app,token,ref.id,i);
+  const data=Buffer.from(await r.arrayBuffer());
+  assert.equal(checksum(data),r.headers.get('x-digest'));
+  expected.update(await file.slice(i*block,(i+1)*block).arrayBuffer());
+  actual.update(data);
+ }
+ assert.equal(actual.digest('hex'),expected.digest('hex'));
+ t.diagnostic('Recovered '+completed+' bytes, sent '+(sent-completed)+' after restart.');
+});

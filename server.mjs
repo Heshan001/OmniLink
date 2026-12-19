@@ -1,3 +1,4 @@
+import {turbo} from './windows/turbo.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,6 +50,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
   let store=fs.existsSync(meta)?JSON.parse(fs.readFileSync(meta,'utf8')):{files:[],devices:[],layouts:[],rules:[]};
   function save(){fs.writeFileSync(meta+'.tmp',JSON.stringify(store));fs.renameSync(meta+'.tmp',meta)}
   const admin=id(), waiting=new Map(), online=new Map(), transfers=new Map();
+  const quick=turbo({local,store,save,requireThat,id,clean});
   function discard(job){
     transfers.delete(job.item.id);
     fs.rmSync(job.dest,{force:true});
@@ -86,6 +88,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
           save();
         }
       }
+      quick.sweep();
       for(const job of transfers.values())if(!job.busy&&Date.now()-job.at>300000)discard(job);
       for(const [k,v] of waiting)if(v.expires<Date.now())waiting.delete(k);
     }finally{active=false}
@@ -108,7 +111,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       const origin=isLAN?peerURL():hostURL();
       requireThat(req.headers.host===new URL(origin).host&&(!req.headers.origin||req.headers.origin===origin),'Invalid origin',403);
       const url=new URL(req.url,origin), route=url.pathname;
-      const mime={'/':'text/html','/style.css':'text/css','/app.js':'text/javascript','/icons.js':'text/javascript','/vault.js':'text/javascript','/logo.svg':'image/svg+xml','/art.svg':'image/svg+xml'};
+      const mime={'/':'text/html','/style.css':'text/css','/app.js':'text/javascript','/icons.js':'text/javascript','/vault.js':'text/javascript','/turbo.js':'text/javascript','/logo.svg':'image/svg+xml','/art.svg':'image/svg+xml'};
       if(req.method==='GET'&&Object.hasOwn(mime,route)){
         res.writeHead(200,{'Content-Type':mime[route]+'; charset=utf-8'});return res.end(fs.readFileSync(path.join(base,'web',route==='/'?'index.html':route.slice(1))));
       }
@@ -122,7 +125,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       const digest=hash(key);
       const user=owner?pc:store.devices.find(d=>d.secret===digest);
       let b={};
-      if(route!=='/upload'){
+      if(route!=='/upload'&&route!=='/turbo/put'){
         let raw='';req.setEncoding('utf8');for await(const part of req){raw+=part;requireThat(raw.length<=12000,'Too much data',413)}
         try{b=JSON.parse(raw||'{}')}catch{requireThat(false)}
       }
@@ -131,7 +134,8 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
         invite=null;
         const ticket=id(), pin=crypto.randomInt(100000,1000000).toString();
         const name=clean(b.name,32)||'Phone';
-        waiting.set(ticket,{id:id(),name,pin,type:b.type==='Android'?'Android':'iOS',expires:Date.now()+120000});
+        const device=typeof b.device==='string'&&/^[a-f0-9-]{36}$/i.test(b.device)?hash(b.device):undefined;
+        waiting.set(ticket,{id:id(),device,name,pin,type:b.type==='Android'?'Android':'iOS',expires:Date.now()+120000});
         return reply({ticket,pin});
       }
       if(route==='/check'){
@@ -154,7 +158,11 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
         requireThat(item&&!item.token&&item.expires>now,'Request expired');
         if(!b.allow)waiting.delete(ticket);
         else{
-          item.token=id();store.devices.push({id:item.id,name:item.name,type:item.type,secret:hash(item.token)});save();
+          item.token=id();
+          const prior=item.device&&store.devices.find(d=>d.device===item.device);
+          if(prior)prior.secret=hash(item.token);
+          else store.devices.push({id:item.id,device:item.device,name:item.name,type:item.type,secret:hash(item.token)});
+          save();
         }
         return reply({ok:true});
       }
@@ -164,11 +172,12 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       }
       if(route==='/exit'&&live){reply({ok:true});setTimeout(()=>process.exit(0),150);return}
       const visible=f=>f.from===user.id||f.to.includes(user.id);
+      if(route.startsWith('/turbo/'))return await quick.handle({route,url,req,res,b,user,reply,visible});
       if(route==='/state'){
         if(!owner&&Number.isFinite(b.battery)&&b.battery>=0&&b.battery<=100)user.battery=Math.round(b.battery);
-        const devices=[{...pc,online:true},...store.devices.map(({secret,...d})=>({...d,online:now-online.get(d.id)<9500}))];
+        const devices=[{...pc,online:true},...store.devices.map(({secret,device,...d})=>({...d,online:now-online.get(d.id)<9500}))];
         return reply({owner,live,me:user.id,ip:ip||'Local preview',devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
-          files:store.files.filter(visible).reverse(),pending:owner?[...waiting.values()].filter(v=>!v.token).map(({name,id,pin})=>({name,id,pin})):[],
+          partial:quick.list(user),files:store.files.filter(visible).reverse(),pending:owner?[...waiting.values()].filter(v=>!v.token).map(({name,id,pin})=>({name,id,pin})):[],
           layouts:store.layouts.map(({id,name,items})=>({id,name,count:items.length})),rules:store.rules.slice(-30).reverse()});
       }
       if(route==='/cancel'){

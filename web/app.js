@@ -1,3 +1,4 @@
+import {GB,meter,paint,send} from './turbo.js';
 import {icon as I} from './icons.js';
 import {encryptFile,readFile,sealedSize} from './vault.js';
 const $=s=>document.querySelector(s), shell=$('#shell'),modal=$('#sheet');
@@ -125,15 +126,15 @@ function render(){
  const del=(group,id)=>btn('delete:'+group+':'+id,'','close','round','aria-label="Remove"');
  switch(page){
  case 'home':body.innerHTML=home();break;
- case 'transfer':body.innerHTML=banner()+panel(h('Files')+list())+panel(h('Paired devices')+devices());break;
+ case 'transfer':body.innerHTML=banner()+partials()+panel(h('Files')+list())+panel(h('Paired devices')+devices());break;
  case 'vault':body.innerHTML=banner()+panel(h('Protected files')+list(true));break;
  case 'work':body.innerHTML=banner()+panel(h('Saved layouts')+(state.layouts.map(l=>row('work',t(l.name),l.count+' windows',btn('restore:'+l.id,'Restore')+del('layouts',l.id))).join('')||'<p>Open the windows you need, arrange them, then choose Save layout.</p>'));break;
  case 'auto':body.innerHTML=banner()+panel(h('Rules')+(state.rules.map(r=>row('auto',labels[r.cmd],r.result||(r.trigger?'When '+t(r.trigger)+' becomes active':new Date(r.when).toLocaleString()),del('rules',r.id))).join('')||'<p>No rules scheduled.</p>'));break;
  case 'remote':body.innerHTML=remote();touchpad();keyboard();break;
- case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+floating()+row('vault','OmniLink 0.2','Open source · MIT · Local network only',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
+ case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+floating()+row('vault','OmniLink 0.3','Open source · MIT · Local network only',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
  case 'more':body.innerHTML=panel(h('Tools')+['work','auto','settings'].map(nav).join(''));break;
  }
- last=JSON.stringify([state.files,state.devices,state.layouts,state.rules]);
+ last=JSON.stringify([page==='transfer'?state.partial:null,state.files,state.devices,state.layouts,state.rules]);
 }
 let showTyping=false,queue=Promise.resolve();
 function sendKey(data){
@@ -218,7 +219,7 @@ async function refresh(force=false){
   state=await api('state',{battery});
   if(offline){offline=false;notice('Connected again')}
   if(!$('#body')){frame();window.OmniAndroid?.ready?.()}
-  else if(force||last!==JSON.stringify([state.files,state.devices,state.layouts,state.rules])&&page!=='remote')render();
+  else if(force||last!==JSON.stringify([page==='transfer'?state.partial:null,state.files,state.devices,state.layouts,state.rules])&&page!=='remote')render();
   else if($('#meters'))$('#meters').innerHTML=metrics();
   const overlay=$('[data-a=bubble]');
   if(overlay&&window.OmniAndroid?.bubble)overlay.lastChild.textContent=window.OmniAndroid.floating()?'Hide floating button':'Enable floating button';
@@ -235,7 +236,7 @@ function landing(msg){
 async function connect(){
  if(hash.has('join')){
   sessionStorage.removeItem('key');token=null;
-  const data=await api('pair',{code:hash.get('join'),name:/Android/i.test(navigator.userAgent)?'Android phone':/iPhone/i.test(navigator.userAgent)?'iPhone':'Preview phone',type:/Android/i.test(navigator.userAgent)?'Android':'iOS'});
+  const data=await api('pair',{code:hash.get('join'),device:window.omniDevice||window.OmniAndroid?.identity?.(),name:/Android/i.test(navigator.userAgent)?'Android phone':/iPhone/i.test(navigator.userAgent)?'iPhone':'Preview phone',type:/Android/i.test(navigator.userAgent)?'Android':'iOS'});
   landing(data.pin);$('.landing p').textContent='Match this code and approve on your PC.';
   while(!token){await new Promise(r=>setTimeout(r,1200));token=(await api('check',{ticket:data.ticket})).token}
  }
@@ -244,23 +245,77 @@ async function connect(){
  await refresh();
 }
 
-function chooseFiles(vault=false,preset='',dropped=[]){
+function partials(){
+ const rows=(state.partial||[]).filter(p=>p.total>=GB);
+ if(!rows.length)return '';
+ return `<section class="panel glass">${h('Turbo transfers')}
+ <p>To resume a stopped upload, select the same file and recipients again.</p>
+ ${rows.map(p=>`<div class="devicebar">${tile('file','violet')}<div><b>${t(p.name)}</b><small>${fmt(p.bytes)} / ${fmt(p.total)}</small><progress value="${p.bytes}" max="${p.total}"></progress></div>${btn('discard:'+p.id,'','close','round','aria-label="Discard partial upload"')}</div>`).join('')}</section>`;
+}
+const mobileTransfer=!!(window.omniDevice&&native||window.OmniAndroid?.transfer);
+let useNative=false,abortTransfer;
+function bridge(p){
+ if(native)native.postMessage(p);
+ else window.OmniAndroid.transfer(JSON.stringify(p));
+}
+function selected(items){
+ files=items;
+ const label=$('#selection');
+ if(!label)return;
+ label.textContent=!files.length?'Choose files':files.length===1?files[0].name:files.length+' files';
+ const hint=$('#transferHint');
+ if(hint)hint.textContent=files.some(f=>f.size>=GB)?'⚡ Auto Turbo · Resume enabled from 1 GB':'Auto Turbo starts at 1 GB';
+}
+function moving(){
+ uploading=true;
+ sheet('File transfer',meter+btn('stopTransfer','Stop transfer','','soft wide'));
+ modal.querySelector('.round').disabled=true;
+}
+function ended(message,failed){
+ uploading=false;abortTransfer=null;files=[];
+ if(failed)sheet('Transfer interrupted',`<p>${t(message)}</p><p>For files from 1 GB, select the same file and recipients again to verify and resume.</p>${btn('close','OK','','soft wide')}`);
+ else{modal.close();notice(message)}
+ refresh(true);reviewPending();
+}
+window.omniTransfer=p=>{
+ if(p.event==='picked'){if($('#selection'))selected(p.files);return}
+ if(p.event==='progress'){paint($('.speed'),p);return}
+ if(p.event==='error'&&!uploading){error(Error(p.message));return}
+ ended(p.message,p.event==='error');
+};
+function chooseFiles(vault=false,preset='',dropped=[],compat=false){
+ useNative=!vault&&!compat&&!dropped.length&&mobileTransfer;
  files=Array.from(dropped);
  const targets=others();
  if(!targets.length&&!vault)targets.push(state.devices[0]);
- const selected=preset||localStorage.target;
- const pick=targets.find(d=>d.id===selected)||targets[0];
- sheet(vault?'Protect a file':'Send files',`<label class="pick">${I(vault?'vault':'drop',26)}<span id="selection">${files.length?t(files[0].name):'Choose files'}</span><input type="file" id="upload" multiple></label>
- <small>Keep OmniLink open · Stored on this PC until removed</small>
+ const recipient=preset||localStorage.target;
+ const pick=targets.find(d=>d.id===recipient)||targets[0];
+ const pickFile=useNative?`<button class="pick wide" data-a="nativePick">${I('drop',26)}<span id="selection">Choose files</span></button>`:`<label class="pick">${I(vault?'vault':'drop',26)}<span id="selection">Choose files</span><input type="file" id="upload" multiple></label>`;
+ sheet(vault?'Protect a file':'Send files',`${pickFile}
+ ${vault?'<small>Keep OmniLink open for encrypted transfers.</small>':'<small id="transferHint"></small>'}
+ ${useNative?btn('compat','Use compatibility mode','','text'):compat?'<p>Keep OmniLink open in this mode.</p>':''}
  ${vault?'<label>Passphrase<input type="password" autocomplete="new-password" id="pass" placeholder="12 characters minimum"></label><label>Confirm passphrase<input type="password" autocomplete="new-password" id="repeat"></label><p>Save your passphrase separately. Lost passphrases cannot be recovered. File names are visible.</p>':
  '<label>Send to</label>'+targets.map(d=>`<label class="option"><input type="checkbox" name="to" value="${d.id}" ${d.id===pick.id?'checked':''}>${I(d.id==='pc'?'display':'phone')}${d.id===state.me?'Save on this PC':t(d.name)}<small>${d.online?'Online':'Queue'}</small></label>`).join('')}
  <progress hidden></progress>${btn(vault?'encrypt':'upload',vault?'Encrypt & save':'Send files',vault?'vault':'send','primary wide')}`);
- $('#upload').onchange=()=>{files=[...$('#upload').files];$('#selection').textContent=files.length===1?files[0].name:files.length+' files'};
+ selected(files);
+ if($('#upload'))$('#upload').onchange=()=>selected([...$('#upload').files]);
 }
 async function sendFiles(vault){
  if(uploading)return;
  const to=vault?['pc']:[...document.querySelectorAll('[name=to]:checked')].map(el=>el.value);
  if(!to.length||!files.length)throw Error('Choose files and a recipient.');
+ if(!vault){
+  const items=files;
+  moving();
+  try{
+   paint($('.speed'),{name:items[0].name,bytes:0,total:items[0].size,rate:0,lanes:1,phase:'Preparing'});
+   if(useNative){bridge({transfer:'run',token,to});return}
+   abortTransfer=new AbortController();
+   for(const f of items)await send(f,to,api,token,abortTransfer.signal,p=>paint($('.speed'),p));
+   ended('Files ready on the receiving device',false);
+  }catch(e){ended(e.name==='AbortError'?'Transfer stopped':e.message,true)}
+  return;
+ }
  const pass=$('#pass')?.value;
  if(vault&&pass!==$('#repeat').value)throw Error('Passphrases do not match.');
  uploading=true;
@@ -270,11 +325,11 @@ async function sendFiles(vault){
   for(let i=0;i<files.length;i++){
    const f=files[i], params=new URLSearchParams({name:f.name});
    to.forEach(id=>params.append('to',id));if(vault)params.set('vault','1');
-   const total=vault?sealedSize(f.size):f.size;
+   const total=sealedSize(f.size);
    params.set('total',total);
    let id,offset=0;
    try{
-    for await(const data of vault?encryptFile(f,pass):slices(f)){
+    for await(const data of encryptFile(f,pass)){
      const query=id?new URLSearchParams({id,offset}):params;
      const r=await fetch('/upload?'+query,{method:'POST',headers:{Authorization:'Bearer '+token,'X-Omni':'1'},body:data});
      const result=await r.json();
@@ -286,9 +341,6 @@ async function sendFiles(vault){
   }
   files=[];modal.close();notice(vault?'Saved in vault':'Files ready on the receiving device');await refresh(true);
  }finally{uploading=false;modal.querySelectorAll('button,input').forEach(x=>x.disabled=false);reviewPending()}
-}
-function* slices(f){
- for(let i=0;i<Math.max(f.size,1);i+=4*2**20)yield f.slice(i,i+4*2**20);
 }
 let ack;
 window.omniAck=ok=>ack?.(ok);
@@ -353,6 +405,14 @@ async function act(code){
   ${state.live?'<input aria-label="Pairing link" readonly value="'+t(q.url)+'">':'<a class="primary wide" href="'+t(q.url)+'" target="_blank" rel="noopener">Open test phone</a>'}`);return
  }
  if(['approve','deny'].includes(a)){await api('approve',{id:x,allow:a==='approve'});await refresh(true);return}
+ if(a==='nativePick'){bridge({transfer:'pick'});return}
+ if(a==='compat')return chooseFiles(false,'',[],true);
+ if(a==='stopTransfer'){
+  if(abortTransfer)abortTransfer.abort();else bridge({transfer:'stop'});
+  return;
+ }
+ if(a==='discard')return confirmAction('Discard saved blocks?','This removes progress from the PC and the next upload starts from zero.','dropPartial:'+x);
+ if(a==='dropPartial'){await api('turbo/discard',{id:x});modal.close();await refresh(true);return}
  if(a==='send'||a==='protect')return chooseFiles(a==='protect',x);
  if(['upload','encrypt'].includes(a))return sendFiles(a==='encrypt');
  if(a==='typing'||a==='padmode'){showTyping=a==='typing';render();return}
@@ -381,6 +441,12 @@ async function act(code){
  }
  if(a==='download'){
   const f=state.files.find(v=>v.id===x);
+  if(mobileTransfer&&!f.vault){
+   moving();
+   paint($('.speed'),{name:f.name,bytes:0,total:f.bytes,rate:0,lanes:1,phase:'Preparing'});
+   try{bridge({transfer:'run',id:f.id,bytes:f.bytes,name:f.name,token})}catch(e){ended(e.message,true)}
+   return;
+  }
   return download(f)
  }
  if(a==='remove')return confirmAction('Remove this file?','This removes the shared copy for all recipients.','erase:'+x);
