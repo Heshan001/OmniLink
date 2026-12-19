@@ -1,0 +1,86 @@
+import {icon} from './icons.js';
+const mods={'3':'Ctrl + Alt','5':'Alt + Shift','6':'Ctrl + Shift'};
+const positions={left:'Left',right:'Right',above:'Above',below:'Below'};
+const choices=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',...Array.from({length:10},(_,i)=>'F'+(i+1))];
+const pref=(k,allowed,fallback)=>allowed.includes(localStorage['desk-'+k])?localStorage['desk-'+k]:fallback;
+const config={side:pref('side',Object.keys(positions),'right'),mods:pref('mods',Object.keys(mods),'3'),
+ key:pref('key',choices,'K'),follow:localStorage['desk-follow']!=='false',host:localStorage['desk-host']||''};
+let role='main';
+function store(){
+ for(const [k,v] of Object.entries(config))localStorage['desk-'+k]=v;
+}
+function options(values,current){
+ return Object.entries(values).map(([k,label])=>`<option value="${k}" ${k===current?'selected':''}>${label}</option>`).join('');
+}
+function sketch(side){
+ return `<div class="deskmap ${side}" aria-label="Second PC ${side} of main PC">
+ <div class="screen first"><span>01</span><strong>Main PC</strong></div>
+ <div class="cross">${icon('transfer',22)}</div>
+ <div class="screen other"><span>02</span><strong>Second PC</strong></div></div>`;
+}
+export function renderDesk(state,btn,t){
+ const s=state.desk;
+ if(!state.owner||!s)return '';
+ const idle=s.phase==='idle';
+ if(!idle)role=s.role;
+ if(s.settings)Object.assign(config,s.settings);
+ const main=role==='main';
+ const end=btn('desk:stop',s.phase==='active'?'Disconnect':'Cancel','','danger');
+ const shortcut=mods[config.mods]+' + '+config.key;
+ const select=`<div class="tabs deskroles">${btn('desk:main','Main PC','keyboard',main?'picked':'')+btn('desk:second','Second PC','display',main?'':'picked')}</div>`;
+ const disabled=s.available?'':'disabled';
+ let content='';
+ if(idle&&main){
+  content=`<h2>Connect a second PC</h2><p>On the other computer, open Desk Link → Second PC → Allow connection. Enter the address shown there.</p>
+   <label>Second PC address<input id="deskhost" value="${t(config.host)}" placeholder="192.168.1.25" maxlength="15" autocomplete="off"></label>
+   <div class="keyheading">${icon('keyboard',18)} Keyboard switch</div>
+   <div class="deskkeys"><select aria-label="Shortcut modifiers" id="deskmods">${options(mods,config.mods)}</select><b>+</b>
+   <select aria-label="Shortcut key" id="deskkey">${options(Object.fromEntries(choices.map(v=>[v,v])),config.key)}</select></div>
+   <label class="option"><input type="checkbox" id="deskfollow" ${config.follow?'checked':''}>Keyboard follows the mouse</label>
+   <p>Use the shortcut anytime to switch just the keyboard.</p>
+   ${btn('desk:connect','Connect','link','primary deskcta',disabled)}`;
+ }else if(idle||s.phase==='waiting'){
+  content=`<h2>${idle?'Receive mouse and keyboard input':'Waiting for the main PC'}</h2>
+   <p>Open Desk Link on your main computer. Choose Main PC and enter this address.</p>
+   <strong class="deskcode">${t(state.ip)}</strong>
+   <p>${idle?'A connection request is accepted for two minutes. You will still need to approve it.':'Allow only a computer you trust. This request expires in two minutes.'}</p>
+   ${idle?btn('desk:wait','Allow connection','link','primary deskcta',disabled):end}`;
+ }else if(s.phase==='compare'){
+  content=`<h2>Do both codes match?</h2><p>${t(s.peer)} · ${main?'You will control this PC with your mouse and keyboard.':'This computer will be able to move your pointer, click and type.'}</p>
+   <strong class="deskcode">${s.code.slice(0,3)} ${s.code.slice(3)}</strong>
+   <p>Compare all six digits in person. Cancel if they differ.</p>
+   <div class="flex">${end}${s.confirmed?'<small>Waiting for approval…</small>':btn('desk:confirm:'+s.code,'Codes match','','primary')}</div>`;
+ }else if(s.phase==='active'){
+  const target=v=>v?'Second PC':'Main PC';
+  content=`<span class="badge"><i></i>Connected</span><h2>${main?'Main PC':'Second PC'} · ${t(s.peer)}</h2>
+    <div class="row option">${icon('mouse',18)} Mouse <b>${target(s.mouse)}</b></div>
+    <div class="row option">${icon('keyboard',18)} Keyboard <b>${target(s.keyboard)}</b></div>
+    ${s.focusNeeded?'<p class="desknotice">Keyboard is local. Press '+shortcut+' to switch before typing.</p>':''}
+   <p>${main?'Rest the pointer at the '+({above:'top',below:'bottom'}[config.side]||config.side)+' edge briefly. Move back through the shared edge to return. Switch typing with <b>'+shortcut+'</b>. Check the Desk Link indicator before typing.':'The main PC can send mouse and keyboard input while this session is connected.'}</p>${end}`;
+ }else content=`<h2>${s.phase==='starting'?'Preparing input controls…':'Connecting…'}</h2><p>Keep both PCs on the same private network.</p>${end}`;
+ const map=main?`<h2>Screen position</h2><p>Place the second PC relative to your main display.</p>
+ ${sketch(config.side)}
+ ${idle?'<div class="deskpositions">'+Object.entries(positions).map(([k,v])=>btn('desk:'+k,v,'',config.side===k?'picked':'','aria-pressed="'+(config.side===k)+'"')).join('')+'</div>':'<b>Second PC · '+positions[config.side]+'</b>'}`:
+ `<h2>Shared controls</h2><p>Keep your own Windows desktop and use the other PC’s mouse and keyboard.</p>
+ <div class="deskmap single"><div class="screen other"><span>02</span><strong>This PC</strong></div></div>`;
+ return `<div class="deskpage">
+ ${idle?select:''}
+ ${s.reason?'<p class="desknotice" role="alert">'+t(s.reason)+'</p>':''}
+ ${!s.available?'<p class="desknotice">Start the Windows host on a private network to connect.</p>':''}
+ <div class="deskgrid"><section class="panel glass">${map}</section>
+ <section class="panel glass deskform">${content}</section></div>
+ <div class="glass deskhelp">${icon('keyboard',20)}<span>End sharing from either PC</span><kbd>Ctrl + Alt + F11</kbd></div></div>`;
+}
+export function deskEdit(el){
+ if(el.id==='deskhost')config.host=el.value.trim();
+ else if(el.id==='deskfollow')config.follow=el.checked;
+ else if(el.id==='deskmods')config.mods=el.value;
+ else if(el.id==='deskkey')config.key=el.value;
+ else return;
+ store();
+}
+export async function deskAction(op,code,api){
+ if(['main','second'].includes(op)){role=op;return}
+ if(Object.hasOwn(positions,op)){config.side=op;store();return}
+ return api('desk',op==='connect'?{op,...config}:{op,code});
+}

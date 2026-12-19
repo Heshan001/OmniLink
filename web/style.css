@@ -138,3 +138,33 @@ aside,.desktophead{display:none}.mobilebrand{display:block!important}header{marg
 .speedface span,.speed .details{font-size:12px;color:var(--muted)}
 .speed .details{display:block;margin-top:5px}.speed progress{accent-color:var(--accent)}
 #transferHint{color:var(--accent);display:block;margin:10px 0}
+.deskroles{max-width:420px}
+.deskgrid{display:grid;grid-template-columns:1.17fr 1fr;gap:18px}
+.deskpage .deskgrid>.panel+.panel{margin-top:0}
+.deskpage p{margin:9px 0 17px;line-height:1.55}
+.deskmap{min-height:260px;margin:22px 0;display:flex;align-items:center;justify-content:center;gap:10px;border-radius:21px;background:radial-gradient(#7794c536 1px,transparent 1.4px) 0 0/15px 15px,linear-gradient(135deg,#9ea6ff20,#5dc7ff24);border:1px solid var(--low);padding:22px 8px 32px;overflow:hidden}
+.deskmap.left{flex-direction:row-reverse}
+.deskmap.above{flex-direction:column-reverse}
+.deskmap.below{flex-direction:column}
+.deskmap .screen{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:white;width:min(40%,182px);aspect-ratio:1.63;border:4px solid #223250;box-shadow:0 10px 20px #26367124,inset 0 1px #ffffff54;border-radius:11px;background:radial-gradient(ellipse at 30% 0%,#6cc8ff,transparent 70%),linear-gradient(142deg,#116aeb,#192ca4);letter-spacing:-.02em}
+.screen.other{background:radial-gradient(ellipse at 32% 0%,#ae8cff,transparent 70%),linear-gradient(142deg,#7557f5,#462f99)}
+.deskmap .screen:before,.deskmap .screen:after{position:absolute;content:"";background:#384762;border-radius:3px;top:calc(100% + 3px);height:10px;width:12%}
+.deskmap .screen:after{width:41%;top:calc(100% + 12px);height:3px}
+.deskmap .screen span{font-size:11px;letter-spacing:.09em;opacity:.85}
+.deskmap .cross{color:var(--accent);display:grid;place-items:center}
+.deskmap:is(.above,.below) .cross{transform:rotate(90deg);margin-top:14px}
+.deskmap:is(.above,.below) .screen{width:min(47%,136px)}
+.deskmap.single .screen{width:min(70%,245px)}
+.deskpositions{display:flex;padding:4px;background:var(--low);border-radius:16px;gap:3px}
+.deskpositions button{flex:1;min-height:40px;color:var(--muted);border-radius:13px;font-size:13px}
+.deskpositions .picked{color:var(--accent);background:var(--tone);box-shadow:0 2px 5px #172d6b14}
+.deskkeys{display:grid;grid-template-columns:1.55fr auto 1fr;align-items:center;gap:12px;margin:0 0 16px}
+.deskkeys select{font-size:15px}.keyheading{display:flex;align-items:center;gap:8px;font-weight:600;margin-top:20px}
+.deskcta{width:100%}.deskcta:disabled{opacity:.55;cursor:default}
+.deskhelp{margin-top:18px;display:flex;align-items:center;gap:12px;padding:16px 21px;color:var(--muted);font-size:14px}
+.deskhelp kbd{margin-left:auto;font:inherit;font-weight:600;color:var(--ink);background:var(--tone);padding:7px 13px;border-radius:9px;box-shadow:0 2px 0 var(--low);white-space:nowrap}
+.deskcode{display:block;padding:24px 10px;border-radius:16px;text-align:center;font-size:clamp(20px,2.5vw,34px);font-variant-numeric:tabular-nums;background:var(--low);color:var(--accent)}
+.desknotice{color:var(--ink);background:var(--tone);padding:13px 18px;border-radius:16px}
+.deskform .badge{margin-bottom:18px}.deskform .option b{margin-left:auto}
+@media(max-width:1040px){.deskgrid{grid-template-columns:1fr 1fr;gap:12px}.deskmap .screen{font-size:12px}.deskpositions button{font-size:12px}}
+@media(max-width:740px){.deskgrid{grid-template-columns:1fr}.deskhelp{flex-wrap:wrap}.deskmap{min-height:190px}}

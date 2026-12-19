@@ -2,7 +2,19 @@
 
 Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Windows runs the host and serves the same UI to the two phone clients.
 
-## Updating to 0.3
+## Desk Link for Windows 0.4
+
+Install the entire 0.4 Windows package on both PCs on a trusted private network. Quit the previous tray host first. Phone apps can stay on 0.3. No phone is required. Desk Link shares input between independent desktops.
+
+1. On the receiving PC, open **Desk Link → Second PC → Allow connection**. The invitation lasts two minutes.
+2. On the PC with your keyboard and mouse, select **Desk Link → Main PC**. Choose where the second PC sits, enter its displayed private IPv4 address and choose the keyboard shortcut. Press **Connect**.
+3. Compare the six digits on the two actual screens. Only approve matching codes on computers you trust. Each connection requires fresh approval on both sides. This is a separate TLS session on the existing port 43781. The code is derived from the session's TLS exporter. This gives the main PC control of the receiving desktop.
+4. Rest the pointer briefly on the selected outside edge without holding a button. Move back across the shared edge to return. Switch the keyboard independently with **Ctrl + Alt + K** by default. Disable **Keyboard follows the mouse** for shortcut-only keyboard switching. Disconnect to change placement or shortcut.
+5. Check the visible Desk Link bar before typing. The main PC routes keyboard messages only when the control window has focus. If Windows prevents automatic activation, press the switch shortcut. Losing keyboard focus returns control locally. **Ctrl + Alt + F11** on either PC ends sharing. Closing the dashboard alone leaves the tray host running.
+
+The pointer maps across the rectangular bounds of each Windows desktop. Irregular multi-monitor layouts, protected windows, UAC, OS-reserved shortcuts, remote sessions and games using exclusive input may behave differently. Use a standard unlocked desktop. When the link ends the receiver attempts to release pressed keys and buttons. The helper has a watchdog for lost communication. No saved access or automatic reconnect.
+
+## Updating phone clients to 0.3
 
 Stop the previous host from the tray. Extract the new Windows build to a fresh folder and update both mobile clients before using the new transfer protocol. If Android rejects a debug key mismatch, save any needed local files before uninstalling the old test APK and pairing the new build.
 

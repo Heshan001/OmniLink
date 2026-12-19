@@ -1,4 +1,5 @@
 const paths = {
+ desk:'M2 5h12v10H2ZM17 8h5v9H12m-4-2v4m-3 0h6m6-2v2m-2 0h5',
  home:'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
  send:'M21 3 3 10l8 3 3 8L21 3ZM11 13 21 3',
  transfer:'M3 7h17l-4-4m5 14H4l4 4',

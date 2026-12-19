@@ -122,7 +122,9 @@ test('Windows bridge and pinned local TLS pairing', {skip:process.platform!=='wi
  assert.ok(state.win.disk>=0);assert.equal(state.pending[0].pin,p.data.pin);
  await owner('approve',{id:state.pending[0].id,allow:true});
  const {data:{token}}=await peer('check',{ticket:p.data.ticket});
- assert.equal((await peer('state',{},token)).data.me,state.pending[0].id);
+ const mobile=(await peer('state',{},token)).data;
+ assert.equal(mobile.me,state.pending[0].id);assert.equal(mobile.desk,undefined);
+ assert.equal((await peer('desk',{op:'wait'},token)).status,403);
  await owner('forget',{id:state.pending[0].id});
  assert.equal((await peer('state',{},token)).status,401);
 });
@@ -289,4 +291,63 @@ test('exactly 1 GB resumes verified blocks after host restart and re-pair',async
  }
  assert.equal(actual.digest('hex'),expected.digest('hex'));
  t.diagnostic('Recovered '+completed+' bytes, sent '+(sent-completed)+' after restart.');
+});
+
+test('Desk Link maps all four edges between unequal screens without controlling input',
+ {skip:!fs.existsSync('build/Desk.exe')},async()=>{
+ const {execFileSync}=await import('node:child_process');
+ execFileSync(path.resolve('build/Desk.exe'),['geometry'],{windowsHide:true,timeout:5000});
+});
+
+test('Desk Link isolates two hosts, checks both approvals, routes input one way and releases on disconnect',
+ {skip:!fs.existsSync('build/Bridge.exe')},async t=>{
+ const {PassThrough}=await import('node:stream');
+ const {EventEmitter}=await import('node:events');
+ const helpers=[];
+ function deskLaunch(args){
+  const helper=Object.assign(new EventEmitter(),{args,stdout:new PassThrough(),stdin:new PassThrough(),messages:''});
+  helper.stdin.on('data',chunk=>helper.messages+=chunk.toString());
+  helpers.push(helper);setImmediate(()=>helper.stdout.write('ready 1920 1080\n'));return helper;
+ }
+ async function instance(deskPort){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'omni-desk-'));
+  const app=await start({live:true,port:0,lanPort:0,dir,loopbackTest:true,deskLaunch,deskPort});
+  t.after(()=>{app.stop();fs.rmSync(dir,{recursive:true,force:true})});
+  const post=async(route,b={},status=200)=>{
+   const r=await fetch(app.url+'/'+route,{method:'POST',headers:{'X-Omni':'1',Authorization:'Bearer '+app.admin},body:JSON.stringify(b)});
+   const v=await r.json();assert.equal(r.status,status,JSON.stringify(v));return v;
+  };
+  return {port:app.lanPort,desk:(b,code)=>post('desk',b,code),state:async()=>(await post('state')).desk};
+ }
+ async function until(fn){
+  for(let i=0;i<150;i++){
+   const result=await fn();if(result)return result;
+   await new Promise(r=>setTimeout(r,20));
+  }
+  assert.fail('Desk Link timed out');
+ }
+ const secondary=await instance(),main=await instance(secondary.port);
+ const conn={op:'connect',host:'127.0.0.1',side:'above',follow:true,key:'F9',mods:'6'};
+ await main.desk({...conn,host:'8.8.8.8'},409);
+ await main.desk({...conn,key:'F11'},409);
+ await main.desk({...conn,side:'unknown'},409);
+ await secondary.desk({op:'wait'});await main.desk(conn);
+ await until(async()=>(await main.state()).phase==='compare');
+ const one=await main.state(),two=await secondary.state();
+ assert.match(one.code,/^\d{6}$/);assert.equal(one.code,two.code);
+ await secondary.desk({op:'confirm',code:'invalid'},409);
+ await main.desk({op:'confirm',code:one.code});assert.equal(helpers.length,0);
+ await secondary.desk({op:'confirm',code:two.code});
+ await until(async()=>(await main.state()).phase==='active'&&(await secondary.state()).phase==='active');
+ const a=helpers.find(h=>h.args[0]==='main'),b=helpers.find(h=>h.args[0]==='second');
+ assert.deepEqual(a.args,['main','above','6','F9','1']);
+ a.stdout.write('status 1 1\np 101 50\nb 1 1\nb 1 0\nw -120\nk 65 0 1\nk 65 0 0\nkeys\nmouse\n');
+ await until(()=>b.messages.includes('keys\nmouse\n'));
+ assert.ok(b.messages.includes('p 101 50\nb 1 1\nb 1 0\nw -120\nk 65 0 1\nk 65 0 0\n'));
+ assert.equal((await secondary.state()).keyboard,true);
+ b.stdout.write('k 66 0 1\n');
+ await secondary.desk({op:'stop'});
+ await until(async()=>(await main.state()).phase==='idle');
+ assert.ok(a.messages.endsWith('quit\n')&&b.messages.endsWith('quit\n'));
+ assert.ok(!a.messages.includes('k 66'));
 });

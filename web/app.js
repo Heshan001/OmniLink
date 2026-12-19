@@ -1,8 +1,9 @@
+import {deskEdit,deskAction,renderDesk} from './desk.js';
 import {GB,meter,paint,send} from './turbo.js';
 import {icon as I} from './icons.js';
 import {encryptFile,readFile,sealedSize} from './vault.js';
 const $=s=>document.querySelector(s), shell=$('#shell'),modal=$('#sheet');
-const pages={home:'Overview',transfer:'Transfers',remote:'Remote',work:'Workspaces',auto:'Automations',vault:'Vault',settings:'Settings',more:'More'};
+const pages={desk:'Desk Link',home:'Overview',transfer:'Transfers',remote:'Remote',work:'Workspaces',auto:'Automations',vault:'Vault',settings:'Settings',more:'More'};
 const labels={mute:'Mute / unmute',play:'Play / pause',hide:'Hide windows',lock:'Lock PC',layout:'Restore layout'};
 const t=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>n>=2**30?(n/2**30).toFixed(2)+' GB':n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
@@ -37,6 +38,7 @@ function error(e){const msg=e.message||'Something went wrong.';if(modal.open&&$(
 function pairButton(){return state.owner?btn('pair','Pair device','qr','primary'):btn('go:transfer','Send files','send','primary')}
 function frame(){
  const links=['home','transfer','remote','work','auto','vault'];
+ if(state.owner)links.splice(3,0,'desk');
  shell.innerHTML=`<aside class="glass">${brand}<nav>${links.map(nav).join('')}</nav>
  <div class="sidebottom">${nav('settings')}<div class="devicebar">${tile('display','blue',20)}<div><b>${name('pc')}</b><small><i></i>${state.live?'Windows host':'Local preview'}</small></div></div></div></aside>
  <main><header class="row"><div class="mobilebrand">${brand}</div><div class="desktophead"><h1>${pages[page]}</h1></div>
@@ -126,13 +128,14 @@ function render(){
  const del=(group,id)=>btn('delete:'+group+':'+id,'','close','round','aria-label="Remove"');
  switch(page){
  case 'home':body.innerHTML=home();break;
+ case 'desk':body.innerHTML=renderDesk(state,btn,t);break;
  case 'transfer':body.innerHTML=banner()+partials()+panel(h('Files')+list())+panel(h('Paired devices')+devices());break;
  case 'vault':body.innerHTML=banner()+panel(h('Protected files')+list(true));break;
  case 'work':body.innerHTML=banner()+panel(h('Saved layouts')+(state.layouts.map(l=>row('work',t(l.name),l.count+' windows',btn('restore:'+l.id,'Restore')+del('layouts',l.id))).join('')||'<p>Open the windows you need, arrange them, then choose Save layout.</p>'));break;
  case 'auto':body.innerHTML=banner()+panel(h('Rules')+(state.rules.map(r=>row('auto',labels[r.cmd],r.result||(r.trigger?'When '+t(r.trigger)+' becomes active':new Date(r.when).toLocaleString()),del('rules',r.id))).join('')||'<p>No rules scheduled.</p>'));break;
  case 'remote':body.innerHTML=remote();touchpad();keyboard();break;
- case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+floating()+row('vault','OmniLink 0.3','Open source · MIT · Local network only',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
- case 'more':body.innerHTML=panel(h('Tools')+['work','auto','settings'].map(nav).join(''));break;
+ case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+floating()+row('vault',state.owner?'OmniLink 0.4':'OmniLink 0.3','Open source · MIT · Local network only',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
+ case 'more':body.innerHTML=panel(h('Tools')+[...(state.owner?['desk']:[]),'work','auto','settings'].map(nav).join(''));break;
  }
  last=JSON.stringify([page==='transfer'?state.partial:null,state.files,state.devices,state.layouts,state.rules]);
 }
@@ -215,10 +218,11 @@ function touchpad(){
 async function refresh(force=false){
  if(!token||waiting)return;waiting=true;
  try{
-  const prev=state?.win.app;
+  const prev=state?.win.app,previousDesk=JSON.stringify(state?.desk);
   state=await api('state',{battery});
   if(offline){offline=false;notice('Connected again')}
   if(!$('#body')){frame();window.OmniAndroid?.ready?.()}
+  else if(page==='desk'){if(force||JSON.stringify(state.desk)!==previousDesk)render()}
   else if(force||last!==JSON.stringify([page==='transfer'?state.partial:null,state.files,state.devices,state.layouts,state.rules])&&page!=='remote')render();
   else if($('#meters'))$('#meters').innerHTML=metrics();
   const overlay=$('[data-a=bubble]');
@@ -394,7 +398,8 @@ async function download(f){
 function confirmAction(title,text,action){sheet(title,`<p>${text}</p>${btn(action,'Confirm','','primary wide')}`)}
 async function act(code){
  const [a,x,y]=code.split(':');
- if(a==='go'){page=x;frame();window.scrollTo(0,0);return}
+ if(a==='desk'&&state.owner){const update=await deskAction(x,y,api);if(update)state.desk=update;render();return}
+ if(a==='go'){if(x==='desk'&&!state.owner)return;page=x;frame();window.scrollTo(0,0);return}
  if(a==='close'){modal.close();return}
  if(a==='theme'){localStorage.theme=document.body.classList.toggle('night')?'night':'light';frame();return}
  if(a==='pair'){
@@ -489,6 +494,7 @@ async function act(code){
  modal.close();notice(a==='snap'?'Saved in Workspaces → Restore':a==='open'?'Link sent to PC':a==='restore'?result.result+' windows restored':'Done');await refresh(true);
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled)act(b.dataset.a).catch(error)});
+document.addEventListener('input',e=>{if(page==='desk')deskEdit(e.target)});
 document.addEventListener('change',e=>{if(e.target.id==='command')$('#layoutOption').hidden=e.target.value!=='layout';
  if(e.target.id==='trigger'){
    const app=e.target.value==='app';$('#appLabel').hidden=!app;$('#delayLabel').hidden=app;
@@ -504,5 +510,6 @@ window.omniPage=p=>{if(state&&Object.hasOwn(pages,p))act('go:'+p).catch(error)};
 window.omniBattery=b=>{battery=b};
 navigator.getBattery?.().then(b=>{const update=()=>battery=b.level*100;update();b.onlevelchange=update}).catch(()=>{});
 connect().catch(e=>landing(e.message));
-setInterval(()=>{if(!document.hidden&&state)refresh()},2300);
+setInterval(()=>{if(!document.hidden&&state&&page!=='desk')refresh()},2300);
+setInterval(()=>{if(!document.hidden&&state&&page==='desk')refresh()},750);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state)refresh()});

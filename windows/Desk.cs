@@ -1,0 +1,285 @@
+using System;
+using System.Linq;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Drawing;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+// A visible, temporary control window. Keyboard events come only from this
+// focused form. No global keyboard listener, clipboard, input history or log.
+class Desk : Form, IMessageFilter {
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr w,int id,uint mod,uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr w,int id);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] static extern uint SendInput(uint count,Input[] data,int size);
+    [StructLayout(LayoutKind.Sequential)] struct Keyboard {public ushort vk,scan;public uint flags,time;public UIntPtr extra;}
+    [StructLayout(LayoutKind.Sequential)] struct Mouse {public int x,y;public uint data,flags,time;public UIntPtr extra;}
+    [StructLayout(LayoutKind.Explicit)] struct Payload {
+        [FieldOffset(0)]public Mouse mouse;
+        [FieldOffset(0)]public Keyboard key;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Input {public uint type;public Payload data;}
+    readonly HashSet<int> heldKeys=new HashSet<int>(),heldButtons=new HashSet<int>();
+    readonly Timer timer=new Timer{Interval=12};
+    readonly Stopwatch clock=Stopwatch.StartNew();
+    readonly Rectangle bounds=SystemInformation.VirtualScreen;
+    readonly string[] args;
+    readonly bool main,follow;
+    readonly string side;
+    bool linked,mouse,keyboard,hidden,closing,armed;
+    int width,height,x,y;
+    Point anchor;
+    IntPtr previous;
+    long edgeSince=-1,heartbeat,changed;
+    protected override bool ShowWithoutActivation {get{return true;}}
+    Desk(string[] input){
+        args=input;main=args[0]=="main";side=main?args[1]:"";
+        follow=main&&args[4]=="1";
+        Text="OmniLink • Desk Link";TopMost=true;FormBorderStyle=FormBorderStyle.None;
+        BackColor=Color.FromArgb(18,33,60);ForeColor=Color.White;DoubleBuffered=true;
+        StartPosition=FormStartPosition.Manual;
+        var work=Screen.PrimaryScreen.WorkingArea;
+        Bounds=new Rectangle(work.Left+(work.Width-344)/2,work.Top+12,344,66);
+        Font=new Font("Segoe UI",10,FontStyle.Regular);
+        timer.Tick+=(s,e)=>TickSession();
+        Deactivate+=(s,e)=>{if(main&&keyboard&&!closing)Home();};
+        MouseDown+=(s,e)=>{if((!main||!mouse)&&e.X>ClientSize.Width-42)Close();};
+    }
+    protected override void OnPaint(PaintEventArgs e){
+        base.OnPaint(e);
+        string text=main?(mouse?"Mouse → PC 2":"Mouse · Local")+(keyboard?"     Keys → PC 2":"     Keys · Local"):
+          (mouse||keyboard?"Receiving input from main PC":"Desk Link • Ready");
+        using(var f=new Font(Font,FontStyle.Bold))e.Graphics.DrawString(text,f,Brushes.White,14,9);
+        e.Graphics.DrawString("Desk Link    /    Ctrl + Alt + F11 to stop",Font,Brushes.LightSkyBlue,14,35);
+        if(!mouse||!main)e.Graphics.DrawString("×",Font,Brushes.White,315,9);
+    }
+    protected override void OnShown(EventArgs e){
+        base.OnShown(e);
+        uint key=main?(args[3].Length>1?(uint)(111+int.Parse(args[3].Substring(1))):args[3][0]):0;
+        if(!RegisterHotKey(Handle,1,0x4003,122)||(main&&!RegisterHotKey(Handle,2,0x4000|uint.Parse(args[2]),key))){
+            Emit("conflict");Close();return;
+        }
+        SystemEvents.SessionSwitch+=SessionChanged;
+        Application.AddMessageFilter(this);
+        var reader=new System.Threading.Thread(Read);
+        reader.IsBackground=true;reader.Start();
+        Emit("ready "+bounds.Width+" "+bounds.Height);
+        timer.Start();
+    }
+    void SessionChanged(object sender,SessionSwitchEventArgs e){
+        if(e.Reason==SessionSwitchReason.SessionLock||e.Reason==SessionSwitchReason.RemoteDisconnect)Close();
+    }
+    void Read(){
+        try{
+            for(;;){
+                var command=Console.ReadLine();
+                if(command==null)break;
+                BeginInvoke(new Action<string>(MessageFromHost),command);
+            }
+        }catch{}
+        try{BeginInvoke(new Action(Close));}catch{}
+    }
+    void Emit(string value){
+        try{Console.WriteLine(value);Console.Out.Flush();}catch{Close();}
+    }
+    static int Clamp(int v,int max){return Math.Min(max,Math.Max(0,v));}
+    static int Scale(int v,int src,int dest){return Clamp((int)Math.Round(v*(dest-1.0)/(src-1)),dest-1);}
+    // Orientation is always from the main computer's point of view.
+    static Point Entry(string side,Point p,Rectangle from,int w,int h){
+        int a=Scale(p.X-from.Left,from.Width,w),b=Scale(p.Y-from.Top,from.Height,h);
+        if(side=="right")a=4;if(side=="left")a=w-5;
+        if(side=="below")b=4;if(side=="above")b=h-5;
+        return new Point(a,b);
+    }
+    static bool Back(string side,int a,int b,int w,int h){
+        return side=="right"?a<0:side=="left"?a>=w:side=="below"?b<0:b>=h;
+    }
+    bool AtEdge(Point p){
+        if(side=="left")return p.X==bounds.Left;
+        if(side=="right")return p.X==bounds.Right-1;
+        if(side=="above")return p.Y==bounds.Top;
+        return p.Y==bounds.Bottom-1;
+    }
+    void TickSession(){
+        long now=clock.ElapsedMilliseconds;
+        if(now-heartbeat>4500||bounds!=SystemInformation.VirtualScreen){Close();return;}
+        if(!linked||!main)return;
+        if(mouse){
+            if(!RectangleToScreen(ClientRectangle).Contains(Cursor.Position)){Home();return;}
+            return;
+        }
+        var p=Cursor.Position;
+        if(!AtEdge(p)||MouseButtons!=MouseButtons.None||now-changed<300){
+            armed=!AtEdge(p);edgeSince=-1;
+        }else if(armed){
+            if(edgeSince<0)edgeSince=now;
+            if(now-edgeSince>=85){
+                var entry=Entry(side,p,bounds,width,height);
+                x=entry.X;y=entry.Y;mouse=true;armed=false;edgeSince=-1;
+                anchor=PointToScreen(new Point(ClientSize.Width/2,ClientSize.Height/2));
+                var clip=RectangleToScreen(ClientRectangle);clip.Inflate(-3,-3);
+                Cursor.Clip=clip;Cursor.Position=anchor;Cursor.Hide();hidden=true;
+                Emit("p "+x+" "+y);
+                if(follow&&!keyboard)SwitchKeys(true);
+                Status();
+            }
+        }
+    }
+    void MoveRemote(){
+        Point p=Cursor.Position;
+        if(p==anchor)return;
+        int a=x+p.X-anchor.X,b=y+p.Y-anchor.Y;
+        if(Back(side,a,b,width,height)&&MouseButtons==MouseButtons.None){
+            ReleaseMouse();
+            if(follow&&keyboard)SwitchKeys(false);
+            Status();return;
+        }
+        x=Clamp(a,width-1);y=Clamp(b,height-1);
+        Cursor.Position=anchor;Emit("p "+x+" "+y);
+    }
+    void ReleaseMouse(){
+        if(!main||!mouse)return;
+        mouse=false;changed=clock.ElapsedMilliseconds;
+        Cursor.Clip=Rectangle.Empty;
+        if(hidden){Cursor.Show();hidden=false;}
+        int a=Scale(x,width,bounds.Width),b=Scale(y,height,bounds.Height);
+        if(side=="right")a=bounds.Width-12;if(side=="left")a=11;
+        if(side=="above")b=11;if(side=="below")b=bounds.Height-12;
+        Cursor.Position=new Point(bounds.Left+a,bounds.Top+b);
+        if(!closing)Emit("mouse");
+    }
+    void SwitchKeys(bool on){
+        if(on){
+            var window=GetForegroundWindow();
+            if(window!=Handle)previous=window;
+            Activate();SetForegroundWindow(Handle);
+            keyboard=GetForegroundWindow()==Handle;
+            if(!keyboard&&mouse&&follow){
+                // Windows can deny foreground activation. Never silently redirect
+                // typing to a different app when automatic handoff was requested.
+                Emit("focus");
+            }
+        }else{
+            keyboard=false;Emit("keys");
+            if(previous!=IntPtr.Zero&&GetForegroundWindow()==Handle)SetForegroundWindow(previous);
+        }
+        Status();
+    }
+    void Home(){
+        keyboard=false;ReleaseMouse();Emit("reset");Status();
+    }
+    void Status(){
+        Invalidate();Emit("status "+(mouse?"1":"0")+" "+(keyboard?"1":"0"));
+    }
+    protected override void WndProc(ref Message m){
+        if(m.Msg==0x312){
+            if(m.WParam.ToInt32()==1)Close();
+            else if(linked&&main)SwitchKeys(!keyboard);
+            return;
+        }
+        if(m.Msg==0x21&&main&&mouse&&!keyboard){m.Result=new IntPtr(3);return;}
+        base.WndProc(ref m);
+    }
+    public bool PreFilterMessage(ref Message m){
+        if(!linked||!main||closing)return false;
+        if(keyboard&&m.HWnd==Handle&&GetForegroundWindow()==Handle&&(m.Msg==256||m.Msg==257||m.Msg==260||m.Msg==261)){
+            int vk=m.WParam.ToInt32();
+            if(vk>=8&&vk<=254&&vk!=91&&vk!=92){
+                Emit("k "+vk+" "+((m.LParam.ToInt64()>>24)&1)+" "+((m.Msg==256||m.Msg==260)?1:0));
+                return true;
+            }
+        }
+        if(!mouse||m.HWnd!=Handle)return false;
+        if(m.Msg==512){MoveRemote();return true;}
+        if(m.Msg==522){Emit("w "+(short)(m.WParam.ToInt64()>>16));return true;}
+        if(m.Msg>=513&&m.Msg<=521){
+            int btn=(m.Msg-513)/3+1;
+            Emit("b "+btn+" "+((m.Msg-513)%3==1?0:1));return true;
+        }
+        return false;
+    }
+    static bool Send(Input e){
+        return SendInput(1,new[]{e},Marshal.SizeOf(typeof(Input)))==1;
+    }
+    void Key(int code,bool down){
+        int vk=code&255;
+        if(vk<8||vk>=255||vk==91||vk==92)return;
+        if(!down&&!heldKeys.Remove(code))return;
+        Input e=new Input();e.type=1;
+        e.data.key.vk=(ushort)vk;e.data.key.flags=(uint)((down?0:2)|(code>>8));
+        if(Send(e)&&down)heldKeys.Add(code);
+    }
+    void Button(int button,bool down){
+        if(button<1||button>3)return;
+        if(!down&&!heldButtons.Remove(button))return;
+        Input e=new Input();
+        e.data.mouse.flags=(uint)((down?2:4)<<((button-1)*2));
+        if(Send(e)&&down)heldButtons.Add(button);
+    }
+    void Release(string kind){
+        if(kind!="mouse")foreach(int code in heldKeys.ToArray())Key(code,false);
+        if(kind!="keys")foreach(int btn in heldButtons.ToArray())Button(btn,false);
+    }
+    void MessageFromHost(string line){
+        if(closing)return;
+        if(line=="quit"){Close();return;}
+        if(line=="ping"){heartbeat=clock.ElapsedMilliseconds;return;}
+        var fields=line.Split(' ');
+        if(!linked&&fields[0]=="go"){
+            width=int.Parse(fields[1]);height=int.Parse(fields[2]);linked=true;
+            return;
+        }
+        if(!linked||main)return;
+        switch(fields[0]){
+            case "status":
+                mouse=fields[1]=="1";keyboard=fields[2]=="1";Invalidate();break;
+            case "reset":case "keys":case "mouse":Release(line);break;
+            case "p":
+                SetCursorPos(bounds.Left+Clamp(int.Parse(fields[1]),bounds.Width-1),
+                  bounds.Top+Clamp(int.Parse(fields[2]),bounds.Height-1));break;
+            case "k":
+                int vk=int.Parse(fields[1]);
+                if(vk<255&&keyboard)Key(vk+(fields[2]=="1"?256:0),fields[3]=="1");
+                break;
+            case "b":if(mouse)Button(int.Parse(fields[1]),fields[2]=="1");break;
+            case "w":
+                if(!mouse)break;
+                Input e=new Input();e.data.mouse.flags=0x800;
+                e.data.mouse.data=unchecked((uint)int.Parse(fields[1]));Send(e);break;
+        }
+    }
+    protected override void OnFormClosing(FormClosingEventArgs e){
+        closing=true;timer.Stop();Application.RemoveMessageFilter(this);
+        SystemEvents.SessionSwitch-=SessionChanged;
+        UnregisterHotKey(Handle,1);UnregisterHotKey(Handle,2);
+        if(main){
+            ReleaseMouse();
+            if(keyboard&&previous!=IntPtr.Zero&&GetForegroundWindow()==Handle)SetForegroundWindow(previous);
+        }else Release("reset");
+        base.OnFormClosing(e);
+    }
+    static int Geometry(){
+        var rect=new Rectangle(-1920,-300,3840,2160);
+        if(Entry("right",new Point(1919,1859),rect,1280,720)!=new Point(4,719))return 1;
+        if(Entry("left",new Point(-1920,-300),rect,1280,720)!=new Point(1275,0))return 2;
+        if(Entry("above",new Point(-1920,-300),rect,1280,720)!=new Point(0,715))return 3;
+        if(Entry("below",new Point(1919,1859),rect,1280,720)!=new Point(1279,4))return 4;
+        if(!Back("right",-1,30,80,90)||!Back("left",80,30,80,90)||
+           !Back("above",20,90,80,90)||!Back("below",20,-1,80,90))return 5;
+        foreach(var side in new[]{"right","left","above","below"})
+            if(Back(side,40,50,80,90))return 6;
+        return 0;
+    }
+    [STAThread] static int Main(string[] args){
+        if(args.Length==1&&args[0]=="geometry")return Geometry();
+        if(!(args.Length==1&&args[0]=="second"||args.Length==5&&args[0]=="main"))return 1;
+        SetProcessDPIAware();Application.EnableVisualStyles();
+        using(var window=new Desk(args))Application.Run(window);
+        return 0;
+    }
+}
