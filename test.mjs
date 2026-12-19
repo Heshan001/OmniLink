@@ -296,7 +296,8 @@ test('exactly 1 GB resumes verified blocks after host restart and re-pair',async
 test('Desk Link maps all four edges between unequal screens without controlling input',
  {skip:!fs.existsSync('build/Desk.exe')},async()=>{
  const {execFileSync}=await import('node:child_process');
- execFileSync(path.resolve('build/Desk.exe'),['geometry'],{windowsHide:true,timeout:5000});
+ // Allow for first launch of the newly extracted Windows executable.
+ execFileSync(path.resolve('build/Desk.exe'),['geometry'],{windowsHide:true,timeout:20000});
 });
 
 test('Desk Link isolates two hosts, checks both approvals, routes input one way and releases on disconnect',
@@ -307,7 +308,10 @@ test('Desk Link isolates two hosts, checks both approvals, routes input one way 
  function deskLaunch(args){
   const helper=Object.assign(new EventEmitter(),{args,stdout:new PassThrough(),stdin:new PassThrough(),messages:''});
   helper.stdin.on('data',chunk=>helper.messages+=chunk.toString());
-  helpers.push(helper);setImmediate(()=>helper.stdout.write('ready 1920 1080\n'));return helper;
+  helper.folder=fs.mkdtempSync(path.join(os.tmpdir(),'omni-preview-'));
+  t.after(()=>fs.rmSync(helper.folder,{recursive:true,force:true}));
+  const fixturePath=Buffer.from(helper.folder).toString('base64');
+  helpers.push(helper);setImmediate(()=>helper.stdout.write('folder '+fixturePath+'\nready 1920 1080\n'));return helper;
  }
  async function instance(deskPort){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'omni-desk-'));
@@ -336,8 +340,8 @@ test('Desk Link isolates two hosts, checks both approvals, routes input one way 
  const one=await main.state(),two=await secondary.state();
  assert.match(one.code,/^\d{6}$/);assert.equal(one.code,two.code);
  await secondary.desk({op:'confirm',code:'invalid'},409);
- await main.desk({op:'confirm',code:one.code});assert.equal(helpers.length,0);
- await secondary.desk({op:'confirm',code:two.code});
+ await main.desk({op:'confirm',code:one.code,files:true,text:true});assert.equal(helpers.length,0);
+ await secondary.desk({op:'confirm',code:two.code,files:true,text:true});
  await until(async()=>(await main.state()).phase==='active'&&(await secondary.state()).phase==='active');
  const a=helpers.find(h=>h.args[0]==='main'),b=helpers.find(h=>h.args[0]==='second');
  assert.deepEqual(a.args,['main','above','6','F9','1']);
@@ -345,9 +349,105 @@ test('Desk Link isolates two hosts, checks both approvals, routes input one way 
  await until(()=>b.messages.includes('keys\nmouse\n'));
  assert.ok(b.messages.includes('p 101 50\nb 1 1\nb 1 0\nw -120\nk 65 0 1\nk 65 0 0\n'));
  assert.equal((await secondary.state()).keyboard,true);
+ assert.match(a.messages,/go 1920 1080 above 1 1/);
+ assert.match(b.messages,/go 1920 1080 below 1 1/);
+ assert.ok((await secondary.state()).text&&(await main.state()).files);
+ const encode=s=>Buffer.from(s).toString('base64');
+ const clip='clip '+encode('ආයුබෝවන්! 📎\r\nSecond line');
+ a.stdout.write(clip+'\n');
+ await until(()=>b.messages.includes(clip+'\n'));
+ const reply='clip '+encode('text back');
+ b.stdout.write(reply+'\n');
+ await until(()=>a.messages.includes(reply+'\n'));
+ assert.ok(!JSON.stringify(await secondary.state()).includes(clip));
+ const source=path.join(a.folder,'ඡායා.bin'),empty=path.join(a.folder,'empty.txt');
+ const payload=Buffer.alloc(2*1024*1024+17);
+ for(let i=0;i<payload.length;i++)payload[i]=i%251;
+ fs.writeFileSync(source,payload);fs.writeFileSync(empty,'');
+ fs.writeFileSync(path.join(b.folder,'ඡායා.bin'),'keep');
+ a.stdout.write('drag 15 19\ndrag 200 250\ndrop '+encode(source+'\0'+empty)+'\n');
+ await until(()=>b.messages.includes('land\n'));
+ assert.deepEqual(fs.readdirSync(b.folder),['ඡායා.bin']);
+ b.stdout.write('accept\n');
+ await until(()=>b.messages.includes('progress Saved\n'));
+ assert.deepEqual(fs.readFileSync(source),payload);
+ assert.deepEqual(fs.readFileSync(path.join(b.folder,'ඡායා (1).bin')),payload);
+ assert.equal(fs.readFileSync(path.join(b.folder,'ඡායා.bin'),'utf8'),'keep');
+ assert.equal(fs.statSync(path.join(b.folder,'empty.txt')).size,0);
+ assert.equal(fs.readdirSync(b.folder).length,3);
+ const back=path.join(b.folder,'reply.txt');
+ fs.writeFileSync(back,'From second PC');
+ b.stdout.write('drag 40 32\ndrop '+encode(back)+'\n');
+ await until(()=>a.messages.includes('land\n'));
+ a.stdout.write('declined\n');
+ await until(()=>b.messages.includes('progress Cancelled\n'));
+ assert.equal(fs.readdirSync(a.folder).length,2);
+ b.stdout.write('drag 40 32\ndrop '+encode(back)+'\n');
+ await until(()=>a.messages.split('land\n').length===3);
+ a.stdout.write('accept\n');
+ await until(()=>a.messages.includes('progress Saved\n'));
+ assert.equal(fs.readFileSync(path.join(a.folder,'reply.txt'),'utf8'),'From second PC');
  b.stdout.write('k 66 0 1\n');
  await secondary.desk({op:'stop'});
  await until(async()=>(await main.state()).phase==='idle');
  assert.ok(a.messages.endsWith('quit\n')&&b.messages.endsWith('quit\n'));
  assert.ok(!a.messages.includes('k 66'));
+ await secondary.desk({op:'wait'});await main.desk(conn);
+ await until(async()=>(await main.state()).phase==='compare');
+ const code=(await main.state()).code;
+ await main.desk({op:'confirm',code,files:true,text:true});
+ await secondary.desk({op:'confirm',code});
+ await until(async()=>(await main.state()).phase==='active');
+ assert.equal((await main.state()).text,false);
+ assert.equal((await secondary.state()).files,false);
+ await main.desk({op:'stop'});
+});
+
+test('Desk Link rejects remote paths, disabled sharing and damaged files',async t=>{
+ const {sharing}=await import('./windows/share.mjs');
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'omni-drop-'));
+ t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+ const sent=[],options={folder,send:l=>sent.push(l),native:()=>{},report:()=>{},fail:assert.fail};
+ const disabled=sharing(options);
+ for(const msg of ['clip YQ==','drag 1 2','drop YQ==']){
+  assert.equal(disabled.fromHelper(msg),false);assert.equal(disabled.fromPeer(msg),false);
+ }
+ assert.deepEqual(sent,[]);
+ const enc=s=>Buffer.from(s).toString('base64');
+ for(const name of ['../other','C:\\outside.txt','Desktop.ini','NUL.txt','file:stream','bad.txt']){
+  let failed;
+  const fail=new Promise(resolve=>failed=resolve);
+  const link=sharing({...options,files:true,text:true,fail:failed});
+  assert.equal(link.fromPeer('drop '+enc(path.resolve('test.mjs'))),false);
+  assert.equal(link.fromPeer('clip '+enc('A'.repeat(1048577))),false);
+  assert.equal(link.fromPeer('land'),false);
+  assert.ok(link.fromPeer('drag 51 70')&&link.fromPeer('land')&&link.fromHelper('accept'));
+  assert.ok(link.fromPeer('offer 1 '+enc(name)));
+  if(name==='bad.txt'){
+   link.fromPeer('data YQ==');link.fromPeer('commit '+'0'.repeat(64));
+  }
+  assert.match(await fail,/stopped/);await link.abort();
+  assert.deepEqual(fs.readdirSync(folder),[]);
+ }
+});
+
+test('Desk Link shows per-session choices only on Windows and text sharing starts off',async t=>{
+ const save=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{}});
+ t.after(()=>{
+  delete globalThis.document;
+  if(save)Object.defineProperty(globalThis,'localStorage',save);else delete globalThis.localStorage;
+ });
+ const {renderDesk,deskAction}=await import('./web/desk.js');
+ const desk={phase:'compare',peer:'192.168.0.2',code:'123456',role:'second',available:true};
+ const render=(owner=true)=>renderDesk({owner,desk},(k,v)=>v,String);
+ assert.equal(render(false),'');
+ assert.match(render(),/id="deskfiles" checked/);
+ assert.match(render(),/id="desktext">/);
+ globalThis.document={getElementById:id=>({checked:id==='desktext'})};
+ const result=await deskAction('confirm',desk.code,(_,body)=>body);
+ assert.deepEqual(result,{op:'confirm',code:desk.code,text:true,files:false});
+ Object.assign(desk,{phase:'active',files:true,text:true,transfer:'Saved'});
+ assert.match(render(),/blue edge/);assert.match(render(),/Ctrl \+ V/);
+ assert.match(render(),/Saved/);
 });

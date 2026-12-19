@@ -2,15 +2,23 @@
 
 Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Windows runs the host and serves the same UI to the two phone clients.
 
-## Desk Link for Windows 0.4
+## Desk Link for Windows 0.5
 
-Install the entire 0.4 Windows package on both PCs on a trusted private network. Quit the previous tray host first. Phone apps can stay on 0.3. No phone is required. Desk Link shares input between independent desktops.
+Install the entire 0.5 Windows package on both PCs on a trusted private network. Quit the previous tray host first. Phone apps can stay on 0.3. No phone is required. Desk Link shares input between independent desktops.
 
 1. On the receiving PC, open **Desk Link → Second PC → Allow connection**. The invitation lasts two minutes.
 2. On the PC with your keyboard and mouse, select **Desk Link → Main PC**. Choose where the second PC sits, enter its displayed private IPv4 address and choose the keyboard shortcut. Press **Connect**.
 3. Compare the six digits on the two actual screens. Only approve matching codes on computers you trust. Each connection requires fresh approval on both sides. This is a separate TLS session on the existing port 43781. The code is derived from the session's TLS exporter. This gives the main PC control of the receiving desktop.
 4. Rest the pointer briefly on the selected outside edge without holding a button. Move back across the shared edge to return. Switch the keyboard independently with **Ctrl + Alt + K** by default. Disable **Keyboard follows the mouse** for shortcut-only keyboard switching. Disconnect to change placement or shortcut.
 5. Check the visible Desk Link bar before typing. The main PC routes keyboard messages only when the control window has focus. If Windows prevents automatic activation, press the switch shortcut. Losing keyboard focus returns control locally. **Ctrl + Alt + F11** on either PC ends sharing. Closing the dashboard alone leaves the tray host running.
+
+### Copy between desktops
+
+Choose sharing options on **both** PCs before pressing **Codes match**. Only options enabled on both sides work. Reconnect to change them.
+
+- **Copy dropped files to Desktop** is checked by default. Drag one or more regular files from Explorer across the blue edge. Keep holding the left button and move the indicator on the other PC. Release when it says **Release to Desktop** over the desktop or Desk Link bar. Dropping elsewhere cancels. The files appear in the receiving Windows Desktop folder. Windows chooses the icon positions. Originals stay in place and conflicting names receive numbered suffixes. Folders and virtual attachments are unsupported.
+- The transfer runs over the approved Desk Link session, checks available space and verifies each file before publishing it. Keep both hosts connected until **Saved**. Interrupted files need a fresh drag. Previously completed files remain. A redirected Desktop may sync to a cloud provider through your Windows settings.
+- **Share newly copied text** starts off. If enabled, copy plain text (up to 1 MiB of UTF-8) with **Ctrl + C**, then use **Ctrl + V** on the other PC. This replaces clipboard contents in both directions. Existing text is not sent when connecting. Avoid copying passwords or codes during sharing. Disconnecting stops sync but leaves the last copy on the clipboard.
 
 The pointer maps across the rectangular bounds of each Windows desktop. Irregular multi-monitor layouts, protected windows, UAC, OS-reserved shortcuts, remote sessions and games using exclusive input may behave differently. Use a standard unlocked desktop. When the link ends the receiver attempts to release pressed keys and buttons. The helper has a watchdog for lost communication. No saved access or automatic reconnect.
 

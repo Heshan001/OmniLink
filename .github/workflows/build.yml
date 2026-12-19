@@ -28,6 +28,7 @@ jobs:
       - run: node --check web/turbo.js
       - run: node --check web/desk.js
       - run: node --check windows/desk.mjs
+      - run: node --check windows/share.mjs
       - run: node --test test.mjs
       - shell: pwsh
         run: ./windows/package.ps1 -OutputDirectory "$PWD/dist"

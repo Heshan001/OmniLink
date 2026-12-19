@@ -8,8 +8,8 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 // A visible, temporary control window. Keyboard events come only from this
-// focused form. No global keyboard listener, clipboard, input history or log.
-class Desk : Form, IMessageFilter {
+// focused form. No global keyboard listener, input history or log.
+partial class Desk : Form, IMessageFilter {
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr w,int id,uint mod,uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr w,int id);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -55,7 +55,7 @@ class Desk : Form, IMessageFilter {
         string text=main?(mouse?"Mouse → PC 2":"Mouse · Local")+(keyboard?"     Keys → PC 2":"     Keys · Local"):
           (mouse||keyboard?"Receiving input from main PC":"Desk Link • Ready");
         using(var f=new Font(Font,FontStyle.Bold))e.Graphics.DrawString(text,f,Brushes.White,14,9);
-        e.Graphics.DrawString("Desk Link    /    Ctrl + Alt + F11 to stop",Font,Brushes.LightSkyBlue,14,35);
+        e.Graphics.DrawString(ShareLabel()+"    /    Ctrl + Alt + F11 to stop",Font,Brushes.LightSkyBlue,14,35);
         if(!mouse||!main)e.Graphics.DrawString("×",Font,Brushes.White,315,9);
     }
     protected override void OnShown(EventArgs e){
@@ -68,6 +68,7 @@ class Desk : Form, IMessageFilter {
         Application.AddMessageFilter(this);
         var reader=new System.Threading.Thread(Read);
         reader.IsBackground=true;reader.Start();
+        Emit("folder "+Encode(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)));
         Emit("ready "+bounds.Width+" "+bounds.Height);
         timer.Start();
     }
@@ -108,7 +109,9 @@ class Desk : Form, IMessageFilter {
     void TickSession(){
         long now=clock.ElapsedMilliseconds;
         if(now-heartbeat>4500||bounds!=SystemInformation.VirtualScreen){Close();return;}
-        if(!linked||!main)return;
+        if(!linked)return;
+        TickShare();
+        if(!main||dragging||previewing&&!mouse)return;
         if(mouse){
             if(!RectangleToScreen(ClientRectangle).Contains(Cursor.Position)){Home();return;}
             return;
@@ -133,6 +136,10 @@ class Desk : Form, IMessageFilter {
     void MoveRemote(){
         Point p=Cursor.Position;
         if(p==anchor)return;
+        if(previewing){
+            Cursor.Position=anchor;
+            Preview(new Point(target.X+p.X-anchor.X,target.Y+p.Y-anchor.Y));return;
+        }
         int a=x+p.X-anchor.X,b=y+p.Y-anchor.Y;
         if(Back(side,a,b,width,height)&&MouseButtons==MouseButtons.None){
             ReleaseMouse();
@@ -177,6 +184,7 @@ class Desk : Form, IMessageFilter {
         Invalidate();Emit("status "+(mouse?"1":"0")+" "+(keyboard?"1":"0"));
     }
     protected override void WndProc(ref Message m){
+        if(m.Msg==0x31D&&clipEnabled&&!closing)ClipboardChanged();
         if(m.Msg==0x312){
             if(m.WParam.ToInt32()==1)Close();
             else if(linked&&main)SwitchKeys(!keyboard);
@@ -231,15 +239,16 @@ class Desk : Form, IMessageFilter {
         if(line=="ping"){heartbeat=clock.ElapsedMilliseconds;return;}
         var fields=line.Split(' ');
         if(!linked&&fields[0]=="go"){
-            width=int.Parse(fields[1]);height=int.Parse(fields[2]);linked=true;
+            width=int.Parse(fields[1]);height=int.Parse(fields[2]);linked=true;SetupShare(fields);
             return;
         }
-        if(!linked||main)return;
+        if(!linked||ShareMessage(fields)||main)return;
         switch(fields[0]){
             case "status":
                 mouse=fields[1]=="1";keyboard=fields[2]=="1";Invalidate();break;
             case "reset":case "keys":case "mouse":Release(line);break;
             case "p":
+                if(dragging)break;
                 SetCursorPos(bounds.Left+Clamp(int.Parse(fields[1]),bounds.Width-1),
                   bounds.Top+Clamp(int.Parse(fields[2]),bounds.Height-1));break;
             case "k":
@@ -254,7 +263,7 @@ class Desk : Form, IMessageFilter {
         }
     }
     protected override void OnFormClosing(FormClosingEventArgs e){
-        closing=true;timer.Stop();Application.RemoveMessageFilter(this);
+        closing=true;timer.Stop();StopShare();Application.RemoveMessageFilter(this);
         SystemEvents.SessionSwitch-=SessionChanged;
         UnregisterHotKey(Handle,1);UnregisterHotKey(Handle,2);
         if(main){
@@ -273,6 +282,9 @@ class Desk : Form, IMessageFilter {
            !Back("above",20,90,80,90)||!Back("below",20,-1,80,90))return 5;
         foreach(var side in new[]{"right","left","above","below"})
             if(Back(side,40,50,80,90))return 6;
+        if(Strip("right",rect).Right!=1920||Strip("above",rect).Top!=-300)return 7;
+        if(Strip("left",rect).Left!=-1920||Strip("below",rect).Bottom!=1860)return 8;
+        if(Decode(Encode("සිංහල 📎"))!="සිංහල 📎")return 9;
         return 0;
     }
     [STAThread] static int Main(string[] args){

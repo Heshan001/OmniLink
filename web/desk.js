@@ -49,6 +49,9 @@ export function renderDesk(state,btn,t){
   content=`<h2>Do both codes match?</h2><p>${t(s.peer)} · ${main?'You will control this PC with your mouse and keyboard.':'This computer will be able to move your pointer, click and type.'}</p>
    <strong class="deskcode">${s.code.slice(0,3)} ${s.code.slice(3)}</strong>
    <p>Compare all six digits in person. Cancel if they differ.</p>
+   ${s.confirmed?'':`<label class="option"><input type="checkbox" id="deskfiles" checked>Copy dropped files to Desktop</label>
+   <label class="option"><input type="checkbox" id="desktext">Share newly copied text</label>
+   <p>Both PCs must enable each option. Shared text replaces the other clipboard and may include passwords or codes.</p>`}
    <div class="flex">${end}${s.confirmed?'<small>Waiting for approval…</small>':btn('desk:confirm:'+s.code,'Codes match','','primary')}</div>`;
  }else if(s.phase==='active'){
   const target=v=>v?'Second PC':'Main PC';
@@ -56,7 +59,12 @@ export function renderDesk(state,btn,t){
     <div class="row option">${icon('mouse',18)} Mouse <b>${target(s.mouse)}</b></div>
     <div class="row option">${icon('keyboard',18)} Keyboard <b>${target(s.keyboard)}</b></div>
     ${s.focusNeeded?'<p class="desknotice">Keyboard is local. Press '+shortcut+' to switch before typing.</p>':''}
-   <p>${main?'Rest the pointer at the '+({above:'top',below:'bottom'}[config.side]||config.side)+' edge briefly. Move back through the shared edge to return. Switch typing with <b>'+shortcut+'</b>. Check the Desk Link indicator before typing.':'The main PC can send mouse and keyboard input while this session is connected.'}</p>${end}`;
+   <p>${main?'Rest the pointer at the '+({above:'top',below:'bottom'}[config.side]||config.side)+' edge briefly. Move back through the shared edge to return. Switch typing with <b>'+shortcut+'</b>. Check the Desk Link indicator before typing.':'The main PC can send mouse and keyboard input while this session is connected.'}</p>
+   <div class="row option">${icon('transfer',18)} Desktop drop <b>${s.files?'On':'Off'}</b></div>
+   ${s.files?'<p>Drag files through the blue edge. Release over the other desktop or its Desk Link bar. Originals stay here.</p>':''}
+   ${s.transfer?'<strong role="status">'+t(s.transfer)+'</strong>':''}
+   <div class="row option">${icon('keyboard',18)} Shared text <b>${s.text?'On':'Off'}</b></div>
+   <p>${s.text?'Copy text with Ctrl + C and paste on the other PC with Ctrl + V. Avoid copying secrets.':'Reconnect and select text sharing on both PCs to use Ctrl + C and Ctrl + V across screens.'}</p>${end}`;
  }else content=`<h2>${s.phase==='starting'?'Preparing input controls…':'Connecting…'}</h2><p>Keep both PCs on the same private network.</p>${end}`;
  const map=main?`<h2>Screen position</h2><p>Place the second PC relative to your main display.</p>
  ${sketch(config.side)}
@@ -82,5 +90,7 @@ export function deskEdit(el){
 export async function deskAction(op,code,api){
  if(['main','second'].includes(op)){role=op;return}
  if(Object.hasOwn(positions,op)){config.side=op;store();return}
+ if(op==='confirm')return api('desk',{op,code,files:document.getElementById('deskfiles')?.checked===true,
+  text:document.getElementById('desktext')?.checked===true});
  return api('desk',op==='connect'?{op,...config}:{op,code});
 }
