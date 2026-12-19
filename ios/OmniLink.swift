@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import VisionKit
 import AVFoundation
 import WebKit
@@ -64,6 +65,9 @@ struct OmniLink: App {
                     }.ignoresSafeArea()
                     Button("Cancel") { scanning=false }.buttonStyle(.glass).padding()
                 }
+            }
+            .fileImporter(isPresented: $client.choosing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                client.picked((try? result.get()) ?? [])
             }
             .onOpenURL { url in
                 guard url.scheme == "omnilink" else { return }
@@ -149,12 +153,37 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
     @Published var message = ""
     @Published var page = "home"
     @Published var ready = false
+    @Published var choosing = false
+    private var selection: [URL] = []
+    private let transfer = TransferController()
+    override init() {
+        super.init()
+        transfer.report = { [weak self] event in self?.emit(event) }
+    }
+    private func emit(_ event:[String:Any]) {
+        guard let data=try? JSONSerialization.data(withJSONObject:event), let json=String(data:data,encoding:.utf8) else{return}
+        web?.evaluateJavaScript("window.omniTransfer?.(\(json))")
+    }
+    func picked(_ urls:[URL]) {
+        selection=urls
+        var files=[[String:Any]]()
+        for url in urls {
+            let access=url.startAccessingSecurityScopedResource()
+            defer { if access {url.stopAccessingSecurityScopedResource()} }
+            guard let size=try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize else {
+                selection=[];emit(["event":"error","message":"Choose a readable local file."]);return
+            }
+            files.append(["name":url.lastPathComponent,"size":size])
+        }
+        emit(["event":"picked","files":files])
+    }
     @Published var sharing = false
     private(set) var fileURL: URL?
     private var output: FileHandle?
     private var host = ""
     private var pin = ""
     func reset() {
+        transfer.stop();selection=[]
         clearExport()
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"omni")
         web?.stopLoading()
@@ -174,6 +203,10 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
         host=fields[1]; pin=fields[3]
         let config=WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        let key="device."+host
+        let identity=UserDefaults.standard.string(forKey:key) ?? UUID().uuidString
+        UserDefaults.standard.set(identity,forKey:key)
+        config.userContentController.addUserScript(WKUserScript(source:"window.omniDevice='\(identity)'",injectionTime:.atDocumentStart,forMainFrameOnly:true))
         config.userContentController.add(self,name:"omni")
         let view=WKWebView(frame:.zero,configuration:config)
         view.navigationDelegate=self
@@ -205,6 +238,17 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
     }
     func userContentController(_ userContentController:WKUserContentController,didReceive event:WKScriptMessage) {
         guard event.frameInfo.isMainFrame,event.frameInfo.securityOrigin.host==host else {return}
+        if let p=event.body as? [String:Any],let op=p["transfer"] as? String {
+            switch op {
+            case "pick": choosing=true
+            case "stop": transfer.stop()
+            case "run":
+                guard let token=p["token"] as? String else{return}
+                transfer.start(host:host,pin:pin,token:token,urls:selection,to:p["to"] as? [String] ?? [],download:p["id"] as? String)
+            default: break
+            }
+            return
+        }
         if let text=event.body as? String {
             if text=="haptic" { UIImpactFeedbackGenerator(style:.light).impactOccurred();return }
             if text=="disconnect" {reset();return}
