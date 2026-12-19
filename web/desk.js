@@ -58,6 +58,9 @@ export function renderDesk(state,btn,t){
   content=`<span class="badge"><i></i>Connected</span><h2>${main?'Main PC':'Second PC'} · ${t(s.peer)}</h2>
     <div class="row option">${icon('mouse',18)} Mouse <b>${target(s.mouse)}</b></div>
     <div class="row option">${icon('keyboard',18)} Keyboard <b>${target(s.keyboard)}</b></div>
+    <div class="row option">${icon('display',18)} This PC
+     ${btn(s.barHidden?'desk:showBar':'desk:hideBar',s.barHidden?'Show bar':'Hide bar','','soft')}</div>
+    <p>${s.barHidden?'The bar is hidden. Sharing stays active. Click the Desk Link tray icon to restore it.':'Hide the top bar on this screen without disconnecting.'}${s.barShortcut?' Toggle with <b>Ctrl + Alt + H</b>.':''}</p>
     ${s.focusNeeded?'<p class="desknotice">Keyboard is local. Press '+shortcut+' to switch before typing.</p>':''}
    <p>${main?'Rest the pointer at the '+({above:'top',below:'bottom'}[config.side]||config.side)+' edge briefly. Move back through the shared edge to return. Switch typing with <b>'+shortcut+'</b>. Check the Desk Link indicator before typing.':'The main PC can send mouse and keyboard input while this session is connected.'}</p>
    <div class="row option">${icon('transfer',18)} Desktop drop <b>${s.files?'On':'Off'}</b></div>

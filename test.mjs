@@ -331,6 +331,7 @@ test('Desk Link isolates two hosts, checks both approvals, routes input one way 
   assert.fail('Desk Link timed out');
  }
  const secondary=await instance(),main=await instance(secondary.port);
+ await main.desk({op:'hideBar'},409);
  const conn={op:'connect',host:'127.0.0.1',side:'above',follow:true,key:'F9',mods:'6'};
  await main.desk({...conn,host:'8.8.8.8'},409);
  await main.desk({...conn,key:'F11'},409);
@@ -345,6 +346,19 @@ test('Desk Link isolates two hosts, checks both approvals, routes input one way 
  await until(async()=>(await main.state()).phase==='active'&&(await secondary.state()).phase==='active');
  const a=helpers.find(h=>h.args[0]==='main'),b=helpers.find(h=>h.args[0]==='second');
  assert.deepEqual(a.args,['main','above','6','F9','1']);
+ a.stdout.write('bar 0 1\n');b.stdout.write('bar 0 0\n');
+ await until(async()=>(await main.state()).barShortcut===true&&(await secondary.state()).barShortcut===false);
+ await secondary.desk({op:'hideBar'});
+ await until(()=>b.messages.includes('bar 1\n'));
+ b.stdout.write('bar 1 0\n');
+ await until(async()=>(await secondary.state()).barHidden);
+ assert.equal((await main.state()).barHidden,false);
+ assert.ok(!a.messages.includes('bar '));
+ await secondary.desk({op:'showBar'});
+ await until(()=>b.messages.includes('bar 0\n'));
+ b.stdout.write('bar 0 0\n');a.stdout.write('bar 1 1\n');
+ await until(async()=>(await main.state()).barHidden&&!(await secondary.state()).barHidden);
+ assert.ok(!b.messages.includes('bar 1 1'));
  a.stdout.write('status 1 1\np 101 50\nb 1 1\nb 1 0\nw -120\nk 65 0 1\nk 65 0 0\nkeys\nmouse\n');
  await until(()=>b.messages.includes('keys\nmouse\n'));
  assert.ok(b.messages.includes('p 101 50\nb 1 1\nb 1 0\nw -120\nk 65 0 1\nk 65 0 0\n'));
@@ -450,4 +464,8 @@ test('Desk Link shows per-session choices only on Windows and text sharing start
  Object.assign(desk,{phase:'active',files:true,text:true,transfer:'Saved'});
  assert.match(render(),/blue edge/);assert.match(render(),/Ctrl \+ V/);
  assert.match(render(),/Saved/);
+ assert.match(render(),/Hide bar/);assert.doesNotMatch(render(),/Ctrl \+ Alt \+ H/);
+ Object.assign(desk,{barHidden:true,barShortcut:true});
+ assert.match(render(),/Show bar/);assert.match(render(),/Ctrl \+ Alt \+ H/);
+ assert.match(render(),/Ctrl \+ Alt \+ F11/);
 });

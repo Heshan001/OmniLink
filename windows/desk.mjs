@@ -48,6 +48,9 @@ export function deskLink({exe,live,loopbackTest,launch,ip,port}){
     ready=true;send(line);return activate();
    }
    if(state.phase!=='active')return;
+   if(/^bar [01] [01]$/.test(line)){
+    state.barHidden=line[4]==='1';state.barShortcut=line[6]==='1';return;
+   }
    if(share?.fromHelper(line))return;
    if(line==='focus'){state.focusNeeded=true;return}
    if(/^status [01] [01]$/.test(line)){
@@ -134,6 +137,11 @@ export function deskLink({exe,live,loopbackTest,launch,ip,port}){
  function control(b){
   if(!live||!ip())fail('Connect Windows to your private network first.');
   if(b.op==='stop')stop();
+  else if(b.op==='hideBar'||b.op==='showBar'){
+   if(state.phase!=='active'||!child)fail('Connect both PCs first.');
+   // This PC only. Bar commands are never part of the peer protocol.
+   native(b.op==='hideBar'?'bar 1':'bar 0');
+  }
   else if(b.op==='confirm'){
    if(state.phase!=='compare'||b.code!==state.code||local)fail('Check the code on both screens again.');
    state.confirmed=local=true;

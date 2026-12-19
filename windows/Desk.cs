@@ -7,7 +7,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-// A visible, temporary control window. Keyboard events come only from this
+// A session control window. Keyboard events come only from this
 // focused form. No global keyboard listener, input history or log.
 partial class Desk : Form, IMessageFilter {
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr w,int id,uint mod,uint key);
@@ -32,6 +32,10 @@ partial class Desk : Form, IMessageFilter {
     readonly bool main,follow;
     readonly string side;
     bool linked,mouse,keyboard,hidden,closing,armed;
+    bool barHidden,barShortcut;
+    NotifyIcon indicator;
+    ContextMenuStrip indicatorMenu;
+    readonly ToolTip hints=new ToolTip();
     int width,height,x,y;
     Point anchor;
     IntPtr previous;
@@ -44,11 +48,58 @@ partial class Desk : Form, IMessageFilter {
         BackColor=Color.FromArgb(18,33,60);ForeColor=Color.White;DoubleBuffered=true;
         StartPosition=FormStartPosition.Manual;
         var work=Screen.PrimaryScreen.WorkingArea;
-        Bounds=new Rectangle(work.Left+(work.Width-344)/2,work.Top+12,344,66);
+        Bounds=new Rectangle(work.Left+(work.Width-376)/2,work.Top+12,376,66);
         Font=new Font("Segoe UI",10,FontStyle.Regular);
         timer.Tick+=(s,e)=>TickSession();
         Deactivate+=(s,e)=>{if(main&&keyboard&&!closing)Home();};
-        MouseDown+=(s,e)=>{if((!main||!mouse)&&e.X>ClientSize.Width-42)Close();};
+        MouseMove+=(s,e)=>{
+            if(barHidden||main&&mouse)return;
+            int button=BarButton(e.Location,ClientSize.Width);
+            string hint=button==1?(barShortcut?"Hide bar (Ctrl + Alt + H)":"Hide bar on this PC"):
+                button==2?"Disconnect both PCs":"";
+            if(hints.GetToolTip(this)!=hint)hints.SetToolTip(this,hint);
+        };
+        MouseClick+=(s,e)=>{
+            if(!linked||barHidden||main&&mouse||e.Button!=MouseButtons.Left)return;
+            int button=BarButton(e.Location,ClientSize.Width);
+            if(button==1)SetBar(true);
+            else if(button==2)Close();
+        };
+    }
+    static int BarButton(Point p,int width){
+        if(p.Y<0||p.Y>=34||p.X<width-72||p.X>=width)return 0;
+        return p.X<width-36?1:2;
+    }
+    void SetBar(bool hide){
+        barHidden=hide;
+        hints.SetToolTip(this,"");
+        RefreshBar();
+        Emit("bar "+(barHidden?"1":"0")+" "+(barShortcut?"1":"0"));
+    }
+    // Keep this HWND and its keyboard focus. A transparent layered window passes
+    // local clicks through. During remote mouse control its clipped input area
+    // must still receive messages, so use the smallest nonzero alpha there.
+    static double BarOpacity(bool folded,bool capture){
+        return folded?(capture?1.0/255.0:0.0):1.0;
+    }
+    void RefreshBar(){
+        if(closing)return;
+        double alpha=BarOpacity(barHidden,main&&mouse);
+        if(Opacity!=alpha)Opacity=alpha;
+        if(indicator!=null){
+            indicator.Text="Desk Link active · Mouse "+(mouse?"PC 2":"PC 1")+" · Keys "+(keyboard?"PC 2":"PC 1");
+            indicator.Visible=barHidden;
+        }
+        Invalidate();
+    }
+    void PrepareBar(){
+        barShortcut=RegisterHotKey(Handle,3,0x4003,(uint)Keys.H);
+        indicatorMenu=new ContextMenuStrip();
+        indicatorMenu.Items.Add("Show Desk Link bar",null,(s,e)=>SetBar(false));
+        indicatorMenu.Items.Add("Disconnect both PCs",null,(s,e)=>Close());
+        indicator=new NotifyIcon{Icon=Icon,ContextMenuStrip=indicatorMenu};
+        indicator.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)SetBar(false);};
+        SetBar(false);
     }
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);
@@ -56,7 +107,14 @@ partial class Desk : Form, IMessageFilter {
           (mouse||keyboard?"Receiving input from main PC":"Desk Link • Ready");
         using(var f=new Font(Font,FontStyle.Bold))e.Graphics.DrawString(text,f,Brushes.White,14,9);
         e.Graphics.DrawString(ShareLabel()+"    /    Ctrl + Alt + F11 to stop",Font,Brushes.LightSkyBlue,14,35);
-        if(!mouse||!main)e.Graphics.DrawString("×",Font,Brushes.White,315,9);
+        if(!mouse||!main){
+            using(var pen=new Pen(Color.White,1.6f)){
+                int a=ClientSize.Width-54,b=ClientSize.Width-18;
+                e.Graphics.DrawLine(pen,a-6,18,a+6,18);
+                e.Graphics.DrawLine(pen,b-4,14,b+4,22);
+                e.Graphics.DrawLine(pen,b+4,14,b-4,22);
+            }
+        }
     }
     protected override void OnShown(EventArgs e){
         base.OnShown(e);
@@ -124,6 +182,7 @@ partial class Desk : Form, IMessageFilter {
             if(now-edgeSince>=85){
                 var entry=Entry(side,p,bounds,width,height);
                 x=entry.X;y=entry.Y;mouse=true;armed=false;edgeSince=-1;
+                RefreshBar();
                 anchor=PointToScreen(new Point(ClientSize.Width/2,ClientSize.Height/2));
                 var clip=RectangleToScreen(ClientRectangle);clip.Inflate(-3,-3);
                 Cursor.Clip=clip;Cursor.Position=anchor;Cursor.Hide();hidden=true;
@@ -154,6 +213,7 @@ partial class Desk : Form, IMessageFilter {
         mouse=false;changed=clock.ElapsedMilliseconds;
         Cursor.Clip=Rectangle.Empty;
         if(hidden){Cursor.Show();hidden=false;}
+        RefreshBar();
         int a=Scale(x,width,bounds.Width),b=Scale(y,height,bounds.Height);
         if(side=="right")a=bounds.Width-12;if(side=="left")a=11;
         if(side=="above")b=11;if(side=="below")b=bounds.Height-12;
@@ -181,13 +241,14 @@ partial class Desk : Form, IMessageFilter {
         keyboard=false;ReleaseMouse();Emit("reset");Status();
     }
     void Status(){
-        Invalidate();Emit("status "+(mouse?"1":"0")+" "+(keyboard?"1":"0"));
+        RefreshBar();Emit("status "+(mouse?"1":"0")+" "+(keyboard?"1":"0"));
     }
     protected override void WndProc(ref Message m){
         if(m.Msg==0x31D&&clipEnabled&&!closing)ClipboardChanged();
         if(m.Msg==0x312){
             if(m.WParam.ToInt32()==1)Close();
-            else if(linked&&main)SwitchKeys(!keyboard);
+            else if(linked&&m.WParam.ToInt32()==3)SetBar(!barHidden);
+            else if(linked&&main&&m.WParam.ToInt32()==2)SwitchKeys(!keyboard);
             return;
         }
         if(m.Msg==0x21&&main&&mouse&&!keyboard){m.Result=new IntPtr(3);return;}
@@ -240,12 +301,14 @@ partial class Desk : Form, IMessageFilter {
         var fields=line.Split(' ');
         if(!linked&&fields[0]=="go"){
             width=int.Parse(fields[1]);height=int.Parse(fields[2]);linked=true;SetupShare(fields);
+            if(!closing)PrepareBar();
             return;
         }
+        if(linked&&(line=="bar 1"||line=="bar 0")){SetBar(line=="bar 1");return;}
         if(!linked||ShareMessage(fields)||main)return;
         switch(fields[0]){
             case "status":
-                mouse=fields[1]=="1";keyboard=fields[2]=="1";Invalidate();break;
+                mouse=fields[1]=="1";keyboard=fields[2]=="1";RefreshBar();break;
             case "reset":case "keys":case "mouse":Release(line);break;
             case "p":
                 if(dragging)break;
@@ -266,6 +329,10 @@ partial class Desk : Form, IMessageFilter {
         closing=true;timer.Stop();StopShare();Application.RemoveMessageFilter(this);
         SystemEvents.SessionSwitch-=SessionChanged;
         UnregisterHotKey(Handle,1);UnregisterHotKey(Handle,2);
+        if(barShortcut)UnregisterHotKey(Handle,3);
+        if(indicator!=null)indicator.Dispose();
+        if(indicatorMenu!=null)indicatorMenu.Dispose();
+        hints.Dispose();
         if(main){
             ReleaseMouse();
             if(keyboard&&previous!=IntPtr.Zero&&GetForegroundWindow()==Handle)SetForegroundWindow(previous);
@@ -285,6 +352,9 @@ partial class Desk : Form, IMessageFilter {
         if(Strip("right",rect).Right!=1920||Strip("above",rect).Top!=-300)return 7;
         if(Strip("left",rect).Left!=-1920||Strip("below",rect).Bottom!=1860)return 8;
         if(Decode(Encode("සිංහල 📎"))!="සිංහල 📎")return 9;
+        if(BarButton(new Point(322,18),376)!=1||BarButton(new Point(358,18),376)!=2)return 10;
+        if(BarButton(new Point(300,18),376)!=0||BarButton(new Point(358,46),376)!=0)return 11;
+        if(BarOpacity(true,false)!=0||BarOpacity(false,true)!=1||(byte)(BarOpacity(true,true)*255)!=1)return 12;
         return 0;
     }
     [STAThread] static int Main(string[] args){
