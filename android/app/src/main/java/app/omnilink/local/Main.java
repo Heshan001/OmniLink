@@ -1,6 +1,8 @@
 package app.omnilink.local;
 
 import android.app.Activity;
+import org.json.*;
+import java.lang.ref.WeakReference;
 import android.provider.Settings;
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
@@ -177,14 +179,78 @@ public class Main extends Activity {
         });
         web.loadUrl(address+"#join="+m.group(3));
     }
+    private ArrayList<Uri> selection=new ArrayList<>();
+    private JSONObject saveRequest;
+    void emit(JSONObject data){
+        runOnUiThread(()->{if(web!=null)web.evaluateJavascript("window.omniTransfer?.("+data.toString()+")",null);});
+    }
+    void fail(String message){
+        try{emit(new JSONObject().put("event","error").put("message",message));}catch(Exception ignored){}
+    }
+    void launchTransfer(JSONObject p,Uri dest){
+        if(Transfer.active){fail("Another transfer is running.");return;}
+        try{
+            Transfer.screen=new WeakReference<>(this);
+            Intent service=new Intent(this,Transfer.class).putExtra("root",address).putExtra("pin",fingerprint)
+                .putExtra("request",p.toString()).putParcelableArrayListExtra("files",selection).setData(dest);
+            startForegroundService(service);
+        }catch(Exception e){fail("Open OmniLink in the foreground and try again.");}
+    }
+    void transferRequest(String raw){
+        try{
+            JSONObject p=new JSONObject(raw);
+            switch(p.getString("transfer")){
+            case "stop":stopService(new Intent(this,Transfer.class));break;
+            case "pick":
+                if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0&&!getPreferences(0).getBoolean("asked",false)){
+                    getPreferences(0).edit().putBoolean("asked",true).apply();
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},77);return;
+                }
+                pickNative();break;
+            case "run":
+                if(p.has("id")){
+                    String existing=getSharedPreferences("partials",0).getString(p.getString("id"),null);
+                    if(existing!=null){
+                        Uri saved=Uri.parse(existing);
+                        if(getContentResolver().getPersistedUriPermissions().stream().anyMatch(g->g.getUri().equals(saved)&&g.isWritePermission())){
+                            new android.app.AlertDialog.Builder(this).setTitle("Resume download?").setMessage("Continue writing to the previous partial document?")
+                            .setPositiveButton("Resume",(d,n)->launchTransfer(p,saved)).setNegativeButton("New file",(d,n)->newDestination(p))
+                            .setOnCancelListener(d->fail("Cancelled")).show();break;
+                        }
+                    }
+                    newDestination(p);
+                }else launchTransfer(p,null);
+                break;
+            }
+        }catch(Exception e){fail("Could not start transfer.");}
+    }
+    void pickNative(){
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),41);
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] names,int[] grants){
+        super.onRequestPermissionsResult(code,names,grants);
+        if(code==77)pickNative();
+    }
+    void newDestination(JSONObject p){
+        saveRequest=p;
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+          .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,p.optString("name","File")),42);
+    }
     private class Exports {
+        @JavascriptInterface public String identity(){
+            String key="device."+address;
+            String id=getPreferences(0).getString(key,null);
+            if(id==null){id=UUID.randomUUID().toString();getPreferences(0).edit().putString(key,id).apply();}
+            return id;
+        }
+        @JavascriptInterface public void transfer(String request){runOnUiThread(()->transferRequest(request));}
         private File temp;private String label;
         @JavascriptInterface public int battery(){return getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);}
         @JavascriptInterface public void haptic(){runOnUiThread(()->{if(web!=null)web.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);});}
         @JavascriptInterface public void ready(){runOnUiThread(()->{sessionReady=true;deliver();});}
         @JavascriptInterface public void bubble(){runOnUiThread(()->toggleOverlay());}
         @JavascriptInterface public boolean floating(){return Bubble.showing;}
-        @JavascriptInterface public void disconnect(){runOnUiThread(()->{stopService(new Intent(Main.this,Bubble.class));start(null);});}
+        @JavascriptInterface public void disconnect(){runOnUiThread(()->{stopService(new Intent(Main.this,Transfer.class));stopService(new Intent(Main.this,Bubble.class));start(null);});}
         @JavascriptInterface public boolean file(String op,String data){
             try{
                 if(op.equals("begin")){
@@ -204,6 +270,28 @@ public class Main extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
+        if(code==41){
+            selection.clear();
+            if(result==RESULT_OK&&data!=null){
+                if(data.getClipData()!=null)for(int i=0;i<data.getClipData().getItemCount();i++)selection.add(data.getClipData().getItemAt(i).getUri());
+                else if(data.getData()!=null)selection.add(data.getData());
+            }
+            try{
+                JSONArray list=new JSONArray();
+                for(Uri uri:selection)list.put(Transfer.details(this,uri));
+                emit(new JSONObject().put("event","picked").put("files",list));
+            }catch(Exception e){selection.clear();fail("Choose a local file with a known size.");}
+            return;
+        }
+        if(code==42){
+            if(result!=RESULT_OK||data==null||data.getData()==null||saveRequest==null){fail("Save cancelled");return;}
+            Uri dest=data.getData();
+            if(saveRequest.optLong("bytes")>=1000000000L){
+                try{getContentResolver().takePersistableUriPermission(dest,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);}
+                catch(Exception ignored){}
+            }
+            launchTransfer(saveRequest,dest);saveRequest=null;return;
+        }
         IntentResult qr=IntentIntegrator.parseActivityResult(code,result,data);
         if(qr!=null){
             if(qr.getContents()!=null){linkInput.setText(qr.getContents());pair(qr.getContents().trim());}

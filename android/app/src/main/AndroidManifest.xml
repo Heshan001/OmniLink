@@ -5,7 +5,11 @@
  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+ <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+ <uses-permission android:name="android.permission.WAKE_LOCK"/>
  <application android:label="OmniLink" android:allowBackup="false" android:usesCleartextTraffic="false" android:icon="@drawable/mark" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+  <service android:name=".Transfer" android:exported="false" android:foregroundServiceType="dataSync"/>
   <service android:name=".Bubble" android:exported="false" android:foregroundServiceType="specialUse">
    <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled floating shortcut for reviewing and sending a link to the paired computer"/>
   </service>
