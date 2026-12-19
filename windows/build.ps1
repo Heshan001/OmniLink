@@ -6,3 +6,5 @@ New-Item -ItemType Directory -Force -Path build | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Windows companion compilation failed' }
 & $compiler /nologo /codepage:65001 /target:winexe /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:build\Desk.exe" windows\Desk.cs windows\DeskShare.cs
 if ($LASTEXITCODE -ne 0) {throw 'Desk Link compilation failed'}
+& $compiler /nologo /optimize+ /r:System.IO.Compression.dll /out:build\Stage.exe windows\Stage.cs
+if ($LASTEXITCODE -ne 0) {throw 'Update helper compilation failed'}

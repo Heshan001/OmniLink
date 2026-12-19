@@ -168,3 +168,5 @@ aside,.desktophead{display:none}.mobilebrand{display:block!important}header{marg
 .deskform .badge{margin-bottom:18px}.deskform .option b{margin-left:auto}
 @media(max-width:1040px){.deskgrid{grid-template-columns:1fr 1fr;gap:12px}.deskmap .screen{font-size:12px}.deskpositions button{font-size:12px}}
 @media(max-width:740px){.deskgrid{grid-template-columns:1fr}.deskhelp{flex-wrap:wrap}.deskmap{min-height:190px}}
+.releaseNotes{white-space:pre-line;overflow-wrap:anywhere;max-height:30vh;overflow:auto}
+#updateMeter{accent-color:var(--accent);margin:8px 0 18px}

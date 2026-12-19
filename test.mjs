@@ -40,6 +40,9 @@ test('pair only after approval, reject replay, revoke access',async t=>{
  const p=await join('Phone');const s=await req('state',p.token);
  assert.equal(s.owner,false);assert.equal(s.me,p.id);assert(!JSON.stringify(s).includes('secret'));
  await req('invite',p.token,{},403);
+ await req('update',p.token,{op:'install'},403);
+ await req('update',app.admin,{op:'check'},409);
+ assert.equal(s.canUpdate,false);
  await req('forget',app.admin,{id:p.id});
  await req('state',p.token,{},401);
 });
@@ -468,4 +471,87 @@ test('Desk Link shows per-session choices only on Windows and text sharing start
  Object.assign(desk,{barHidden:true,barShortcut:true});
  assert.match(render(),/Show bar/);assert.match(render(),/Ctrl \+ Alt \+ H/);
  assert.match(render(),/Ctrl \+ Alt \+ F11/);
+});
+
+const updateFixture=()=>{
+ const bytes=Buffer.from('test release');
+ const file={name:'OmniLink-Windows-x64.zip',state:'uploaded',size:bytes.length,
+  digest:'sha256:'+createHash('sha256').update(bytes).digest('hex'),
+  browser_download_url:'https://github.com/Heshan001/OmniLink/releases/download/v1.10.0/OmniLink-Windows-x64.zip'};
+ const data={tag_name:'v1.10.0',draft:false,prerelease:false,assets:[file],body:'Test release'};
+ return {data,file,bytes};
+};
+test('Windows updates accept only newer stable versions, the exact repository and a matching digest',async()=>{
+ const {newer,parseRelease}=await import('./windows/update.mjs');
+ const {data,file}=updateFixture();
+ assert.ok(newer('1.10.0','1.9.9'));
+ assert.equal(parseRelease(data,'1.10.0'),null);
+ assert.equal(parseRelease(data,'2.0.0'),null);
+ assert.equal(parseRelease(data,'1.9.0').version,'1.10.0');
+ for(const change of [{prerelease:true},{draft:true},{tag_name:'v1.10.0-rc1'},{assets:[]},
+     {assets:[{...file,digest:null}]},{assets:[{...file,browser_download_url:'https://example.org/app.zip'}]}])
+  assert.throws(()=>parseRelease({...data,...change},'1.9.0'));
+});
+test('Windows updates stage only after consent, block busy sessions and preserve the working installation',async t=>{
+ const {updater}=await import('./windows/update.mjs');
+ const {data,bytes}=updateFixture();
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'omni-update-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(root,'server.mjs'),'original');
+ let busy=true,attempt=0,slot,unpacked=0;
+ const u=updater({root,base:root,current:'1.9.0',busy:()=>busy,restart:id=>slot=id,
+  fetcher:async url=>{
+   if(url.startsWith('https://api.github.com/'))return Response.json(data);
+   attempt++;
+   if(attempt===1)return new Response(null,{status:302,headers:{location:'https://example.org/download'}});
+   return new Response(attempt===2?Buffer.alloc(bytes.length):bytes);
+  },
+  unpack:async(_,zip,folder)=>{
+   assert.deepEqual(fs.readFileSync(zip),bytes);
+   fs.writeFileSync(path.join(folder,'server.mjs'),'candidate');
+   if(++unpacked===1)busy=true;
+  }});
+ const install={op:'install',version:'1.10.0'};
+ const wait=async phase=>{
+  for(let i=0;i<250&&u.status().phase!==phase;i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(u.status().phase,phase,u.status().problem);
+ };
+ await assert.rejects(u.control(install));
+ assert.equal((await u.control({op:'check'})).phase,'available');
+ assert.equal(attempt,0);
+ await assert.rejects(u.control(install),/disconnect/);
+ busy=false;
+ await assert.rejects(u.control({...install,version:'2.0.0'}));
+ for(const reason of [/location/,/Verification/,/disconnect/]){
+  await u.control(install);await wait('error');
+  assert.match(u.status().problem,reason);
+  assert.equal(slot,undefined);assert.deepEqual(fs.readdirSync(path.join(root,'.omnilink')),[]);
+  await u.control({op:'check'});
+ }
+ busy=false;
+ await u.control(install);await wait('restarting');
+ assert.match(slot,/^[a-f0-9]{32}$/);
+ assert.equal(fs.readFileSync(path.join(root,'.omnilink',slot,'server.mjs'),'utf8'),'candidate');
+ assert.equal(fs.readFileSync(path.join(root,'server.mjs'),'utf8'),'original');
+ assert.equal(unpacked,2);
+});
+test('Windows package extraction checks ZIP structure, hash and app version without running the candidate',
+ {skip:!fs.existsSync('build/Stage.exe')},async t=>{
+ const {extract}=await import('./windows/update.mjs');
+ const {execFileSync}=await import('node:child_process');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'omni-stage-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const source=path.join(root,'src'),zip=path.join(root,'release.zip');
+ for(const item of ['OmniLink.exe','server.mjs','web/index.html','web/app.js','runtime/node.exe',
+          'build/Stage.exe','build/Desk.exe','build/Bridge.exe','windows/update.mjs']){
+  const f=path.join(source,item);
+  fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,'fixture');
+ }
+ fs.writeFileSync(path.join(source,'package.json'),JSON.stringify({name:'omnilink-local',version:'2.0.0'}));
+ execFileSync('tar.exe',['-a','-cf',zip,'-C',source,'.'],{windowsHide:true});
+ const sha=createHash('sha256').update(fs.readFileSync(zip)).digest('hex');
+ const run=(hash,version)=>extract(path.resolve('build/Stage.exe'),zip,fs.mkdtempSync(path.join(root,'out-')),{sha:hash,version});
+ await assert.rejects(run('0'.repeat(64),'2.0.0'));
+ await assert.rejects(run(sha,'3.0.0'),/version/);
+ await run(sha,'2.0.0');
 });

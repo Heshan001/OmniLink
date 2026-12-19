@@ -134,7 +134,9 @@ function render(){
  case 'work':body.innerHTML=banner()+panel(h('Saved layouts')+(state.layouts.map(l=>row('work',t(l.name),l.count+' windows',btn('restore:'+l.id,'Restore')+del('layouts',l.id))).join('')||'<p>Open the windows you need, arrange them, then choose Save layout.</p>'));break;
  case 'auto':body.innerHTML=banner()+panel(h('Rules')+(state.rules.map(r=>row('auto',labels[r.cmd],r.result||(r.trigger?'When '+t(r.trigger)+' becomes active':new Date(r.when).toLocaleString()),del('rules',r.id))).join('')||'<p>No rules scheduled.</p>'));break;
  case 'remote':body.innerHTML=remote();touchpad();keyboard();break;
- case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+floating()+row('vault',state.owner?'OmniLink 0.5.1':'OmniLink 0.3','Open source · MIT · Local network only',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
+ case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+
+  (state.canUpdate?panel(h('Software updates')+row('refresh','OmniLink '+t(state.version),'Windows x64 · GitHub Releases',btn('updates','Check for updates','refresh','primary'))):'')+
+  panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+floating()+row('vault',state.owner?'OmniLink '+t(state.version):'OmniLink 0.3','Open source · MIT · Local sharing',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
  case 'more':body.innerHTML=panel(h('Tools')+[...(state.owner?['desk']:[]),'work','auto','settings'].map(nav).join(''));break;
  }
  last=JSON.stringify([page==='transfer'?state.partial:null,state.files,state.devices,state.layouts,state.rules]);
@@ -396,8 +398,44 @@ async function download(f){
  }
 }
 function confirmAction(title,text,action){sheet(title,`<p>${text}</p>${btn(action,'Confirm','','primary wide')}`)}
+let updating=false;
+async function softwareUpdate(version){
+ if(updating||!state.canUpdate)return;
+ updating=true;
+ sheet(version?'Updating OmniLink':'Software updates','<p id="updateStatus" role="status">'+
+  (version?'Preparing download…':'Checking GitHub Releases…')+'</p><progress id="updateMeter" max="100"></progress>');
+ modal.querySelector('.round').disabled=true;
+ try{
+  let info=await api('update',version?{op:'install',version}:{op:'status'});
+  if(!version&&!['downloading','verifying','restarting','checking'].includes(info.phase))info=await api('update',{op:'check'});
+  while(['checking','downloading','verifying'].includes(info.phase)){
+   const meter=$('#updateMeter');
+   if(info.phase==='downloading')meter.value=info.percent;else meter.removeAttribute('value');
+   $('#updateStatus').textContent=info.phase==='checking'?'Checking GitHub Releases…':info.phase==='verifying'?'Verifying the Windows package…':
+    'Downloading '+t(info.version)+' · '+info.percent+'% of '+fmt(info.size);
+   await new Promise(resolve=>setTimeout(resolve,450));
+   info=await api('update',{op:'status'});
+  }
+  if(info.phase==='restarting'){
+   token=null;sessionStorage.removeItem('key');modal.close();
+   shell.innerHTML='<div class="landing glass">'+brand+'<h1>Restarting OmniLink</h1><p>Look for the new window. You can close this one.</p></div>';
+   return;
+  }
+  if(info.phase==='available'){
+   sheet('OmniLink '+t(info.version)+' available','<p>Windows x64 · '+fmt(info.size)+' · GitHub Releases</p>'+
+    (info.notes?'<p class="releaseNotes">'+t(info.notes)+'</p>':'')+
+    '<p>Updating restarts this PC’s OmniLink host and disconnects phones. Finish transfers and end Desk Link first. Your library and pairings stay on this PC.</p>'+
+    btn('installUpdate:'+info.version,'Download and restart','refresh','primary wide')+btn('close','Later','','soft wide'));
+  }else if(info.phase==='current'){
+   sheet('You’re up to date','<p>OmniLink '+t(info.current)+' · Windows x64</p>'+btn('close','Done','check','primary wide'));
+  }else throw Error(info.problem||'Check for updates again.');
+ }catch(e){
+  sheet('Update unavailable','<p>'+t(e.message)+'</p>'+btn('updates','Try again','refresh','primary wide'));
+ }finally{updating=false}
+}
 async function act(code){
  const [a,x,y]=code.split(':');
+ if(a==='updates'||a==='installUpdate')return softwareUpdate(a==='installUpdate'?x:null);
  if(a==='desk'&&state.owner){const update=await deskAction(x,y,api);if(update)state.desk=update;render();return}
  if(a==='go'){if(x==='desk'&&!state.owner)return;page=x;frame();window.scrollTo(0,0);return}
  if(a==='close'){modal.close();return}
@@ -501,8 +539,8 @@ document.addEventListener('change',e=>{if(e.target.id==='command')$('#layoutOpti
    for(const el of $('#command').options)if(['lock','hide'].includes(el.value))el.disabled=app;
    if($('#command').selectedOptions[0].disabled)$('#command').value='mute';
  }});
-modal.oncancel=e=>{if(uploading)e.preventDefault()};
-modal.onclick=e=>{if(e.target===modal&&!uploading&&e.target.getBoundingClientRect().top>e.clientY)modal.close()};
+modal.oncancel=e=>{if(uploading||updating)e.preventDefault()};
+modal.onclick=e=>{if(e.target===modal&&!uploading&&!updating&&e.target.getBoundingClientRect().top>e.clientY)modal.close()};
 document.ondragover=e=>{e.preventDefault();if(state&&!modal.open)document.body.classList.add('drag')};
 document.ondragleave=e=>{if(!e.relatedTarget)document.body.classList.remove('drag')};
 document.ondrop=e=>{e.preventDefault();document.body.classList.remove('drag');if(state&&!modal.open)chooseFiles(page==='vault','',e.dataTransfer.files)};

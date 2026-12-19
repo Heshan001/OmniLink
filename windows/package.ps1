@@ -21,6 +21,8 @@ $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if ($LASTEXITCODE -ne 0) {throw 'Companion compilation failed'}
 & $compiler /nologo /codepage:65001 /target:winexe /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll "/out:$build\Desk.exe" windows\Desk.cs windows\DeskShare.cs
 if ($LASTEXITCODE -ne 0) {throw 'Desk Link compilation failed'}
+& $compiler /nologo /optimize+ /r:System.IO.Compression.dll "/out:$build\Stage.exe" windows\Stage.cs
+if ($LASTEXITCODE -ne 0) {throw 'Update helper compilation failed'}
 $iconTool=Join-Path $out 'IconMaker.exe'
 & $compiler /nologo /r:System.Drawing.dll "/out:$iconTool" windows\Icon.cs
 if ($LASTEXITCODE -ne 0) {throw 'Icon compilation failed'}

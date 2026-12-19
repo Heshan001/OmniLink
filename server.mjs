@@ -1,4 +1,5 @@
 import {deskLink} from './windows/desk.mjs';
+import {updater} from './windows/update.mjs';
 import {turbo} from './windows/turbo.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,6 +16,7 @@ import {Transform} from 'node:stream';
 import QR from './vendor/qr/index.js';
 
 const base=path.dirname(fileURLToPath(import.meta.url));
+const version=JSON.parse(fs.readFileSync(path.join(base,'package.json'),'utf8')).version;
 const id=()=>crypto.randomBytes(24).toString('base64url');
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 function requireThat(value,reason='Invalid request',status=400){
@@ -44,7 +46,7 @@ const allowedKeys=['volUp','volDown','mute','next','previous','play','tab','ente
 const rules=['mute','play','hide','lock','layout'];
 const cpuSample=()=>os.cpus().reduce((p,c)=>[p[0]+c.times.idle,p[1]+Object.values(c.times).reduce((a,b)=>a+b,0)],[0,0]);
 
-export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loopbackTest=false,deskLaunch,deskPort}={}){
+export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loopbackTest=false,deskLaunch,deskPort,updateRoot}={}){
   const local=dir||(live?path.join(process.env.LOCALAPPDATA,'OmniLink'):fs.mkdtempSync(path.join(os.tmpdir(),'omnilink-')));
   fs.mkdirSync(local,{recursive:true});
   const meta=path.join(local,'library.json'), helper=path.join(base,'build','Bridge.exe');
@@ -61,6 +63,13 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
   const run=bridge||(live?nativeBridge(helper):async()=>{requireThat(false,'Open the Windows app to use PC controls',409)});
   let pc={name:os.hostname(),id:'pc',type:'Windows'}, sample=cpuSample(),cpu=0,win={},invite,fp,main,lan,ip,active=false;
   const desk=deskLink({live,loopbackTest,launch:deskLaunch,exe:path.join(base,'build','Desk.exe'),ip:()=>ip,port:()=>deskPort||43781});
+  let streams=0,restarting=false;
+  const updates=live&&updateRoot?updater({root:updateRoot,base,current:version,
+    busy:()=>desk.status().phase!=='idle'||streams>0||transfers.size>0||quick.busy(),
+    restart:slot=>{
+      restarting=true;
+      setTimeout(()=>process.stdout.write('update:'+slot+'\n',()=>process.exit(42)),1500);
+    }}):null;
   async function action(a){
     if(a.cmd==='layout'){
       const layout=store.layouts.find(l=>l.id===a.layout);
@@ -149,6 +158,16 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       const now=Date.now();
       online.set(user.id,now);
       if(!owner)requireThat(!['/invite','/approve','/forget','/exit'].includes(route),'PC only',403);
+      if(route==='/update'){
+        requireThat(owner,'Windows desktop only',403);
+        requireThat(updates,'Open OmniLink.exe from the Windows package to update.',409);
+        return reply(await updates.control(b));
+      }
+      requireThat(!restarting,'Restarting for an update.',503);
+      if(['/file','/upload','/turbo/get','/turbo/put'].includes(route)){
+        streams++;
+        res.once('close',()=>streams--);
+      }
       if(route==='/desk'){
         requireThat(owner,'Windows desktop only',403);
         return reply(desk.control(b));
@@ -182,7 +201,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       if(route==='/state'){
         if(!owner&&Number.isFinite(b.battery)&&b.battery>=0&&b.battery<=100)user.battery=Math.round(b.battery);
         const devices=[{...pc,online:true},...store.devices.map(({secret,device,...d})=>({...d,online:now-online.get(d.id)<9500}))];
-        return reply({owner,live,desk:owner?desk.status():undefined,me:user.id,ip:ip||'Local preview',devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
+        return reply({owner,live,version,canUpdate:owner&&!!updates,desk:owner?desk.status():undefined,me:user.id,ip:ip||'Local preview',devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
           partial:quick.list(user),files:store.files.filter(visible).reverse(),pending:owner?[...waiting.values()].filter(v=>!v.token).map(({name,id,pin})=>({name,id,pin})):[],
           layouts:store.layouts.map(({id,name,items})=>({id,name,count:items.length})),rules:store.rules.slice(-30).reverse()});
       }
@@ -297,7 +316,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
 }
 if(path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const live=process.argv.includes('--host');
- const app=await start({live,port:Number(process.env.OMNI_PORT)||43780});
+ const app=await start({live,port:Number(process.env.OMNI_PORT)||43780,updateRoot:process.argv.includes('--tray')?process.env.OMNI_ROOT:null});
  console.log('OmniLink '+(live?'Windows':'local preview')+' · '+app.url);
  if(live){
    const browser=['ProgramFiles(x86)','ProgramFiles','LOCALAPPDATA'].map(k=>path.join(process.env[k]||'.','Microsoft','Edge','Application','msedge.exe')).find(f=>fs.existsSync(f));

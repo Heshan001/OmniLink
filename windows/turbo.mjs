@@ -144,5 +144,7 @@ export function turbo({local,store,save,requireThat:check,id,clean}){
   }catch(e){check(e.code!=='ENOSPC','PC storage full',507);throw e}
   finally{job.busy.delete(index);job.at=Date.now()}
  }
- return {handle,list,sweep};
+ const busy=()=>reads.size>0&&[...reads.values()].some(n=>n>0)||
+  [...jobs.values()].some(job=>job.busy.size>0||Date.now()-job.at<30000);
+ return {handle,list,sweep,busy};
 }

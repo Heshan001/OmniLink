@@ -2,9 +2,21 @@
 
 Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Windows runs the host and serves the same UI to the two phone clients.
 
-## Desk Link for Windows 0.5.1
+## Windows updates
 
-Install the entire 0.5.1 Windows package on both PCs on a trusted private network. Quit the previous tray host first. Phone apps can stay on 0.3. No phone is required. Desk Link shares input between independent desktops.
+For the first install or to upgrade from 0.5.1 or earlier, quit the tray host and extract the full Windows ZIP into a new writable folder. Open **OmniLink.exe**. Keep using this same launcher after future updates. This applies to Windows x64 only.
+
+1. Select **Settings → Check for updates** on each Windows PC. This is a manual request to GitHub. No GitHub account or token is needed.
+2. Review the version, release notes and download size. Finish transfers and disconnect Desk Link, then choose **Download and restart**. Phones will disconnect while the host restarts. Windows may request network access for the new program path.
+3. Confirm the version in the new window. The local library and pairing records stay under `%LOCALAPPDATA%\OmniLink`. A changed network address may require pairing again.
+
+The updater trusts the public **Heshan001/OmniLink** GitHub Releases feed over HTTPS. It checks the reported SHA-256 digest, package version and archive paths. This is not an independent publisher signature. A new copy is staged under `.omnilink` next to the launcher. The launcher switches only when the candidate host reports ready. It keeps previous copies on disk. The original launcher stays in place, so changes to that bootstrap program itself require a fresh ZIP. Launching from source or OmniLink.cmd does not enable the updater.
+
+Maintainers should publish a stable GitHub release tagged `vX.Y.Z` matching package.json with the exact `OmniLink-Windows-x64.zip` asset from a tested Windows build. GitHub Actions artifacts, drafts and prereleases do not trigger updates. Check the published asset digest before announcing a release.
+
+## Desk Link for Windows 0.6.0
+
+Install the entire 0.6.0 Windows package on both PCs on a trusted private network. Quit the previous tray host first. Phone apps can stay on 0.3. No phone is required. Desk Link shares input between independent desktops.
 
 1. On the receiving PC, open **Desk Link → Second PC → Allow connection**. The invitation lasts two minutes.
 2. On the PC with your keyboard and mouse, select **Desk Link → Main PC**. Choose where the second PC sits, enter its displayed private IPv4 address and choose the keyboard shortcut. Press **Connect**.
