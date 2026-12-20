@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#070911">
+<title>OmniLink — Your devices. One link.</title>
+<meta name="description" content="Download OmniLink for Windows, Android and iPhone. Send files over Wi-Fi, use your phone as a remote and share a keyboard and mouse between PCs. Free and open source.">
+<meta property="og:title" content="OmniLink — Your devices. One link.">
+<meta property="og:description" content="Share files and control your PCs across one local network. Free and open source.">
+<meta property="og:type" content="website">
+<link rel="icon" href="/assets/logo.svg">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/manrope.woff2">
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="header"><div class="wrap bar">
+<a class="brand" href="/" aria-label="OmniLink home"><img src="/assets/logo.svg" width="38" height="38" alt="">OmniLink</a>
+<nav id="nav" aria-label="Main navigation"><a href="/#home">Home</a><a href="/#features">Features</a><a href="/#downloads">Downloads</a><a href="/docs/">Docs</a></nav>
+<div class="tools"><a class="git" href="https://github.com/Heshan001/OmniLink" aria-label="OmniLink on GitHub"><i data-icon="github"></i><span>GitHub</span><i data-icon="out"></i></a>
+<a class="smallbtn" href="/#downloads"><i data-icon="download"></i>Download</a>
+<button id="menu" aria-expanded="false" aria-controls="nav" aria-label="Menu"><i data-icon="menu"></i></button></div>
+</div></header>
+<main id="main">
+<section class="hero" id="home">
+<canvas id="sky" aria-hidden="true"></canvas>
+<div class="wrap stage">
+<div class="intro">
+<a href="https://github.com/Heshan001/OmniLink/releases/tag/v0.6.1" class="release"><span></span>v0.6.1 is here <b></b> What’s new <i data-icon="right"></i></a>
+<h1>Your devices.<br><em>One link.</em></h1>
+<p>Send files, control your PC from your phone, and share a mouse and keyboard across computers. All on your local network.</p>
+<div class="actions"><a class="btn primary" href="#downloads"><i data-icon="download"></i>Download OmniLink</a><button id="watch" class="btn secondary"><i data-icon="play"></i>See how it works</button></div>
+<div class="trust"><span><i data-icon="code"></i>Free &amp; open source</span><b></b><span><i data-icon="shield"></i>No account needed</span></div>
+</div>
+<div class="stage-art" aria-hidden="true">
+<div class="space">
+<svg class="orbits" viewBox="0 0 620 560" fill="none">
+ <defs><linearGradient id="ring" x1="0" y1="0" x2="1" y2=".7"><stop stop-color="#43b8ff"/><stop offset=".47" stop-color="#336beb" stop-opacity=".38"/><stop offset="1" stop-color="#aa8fff"/></linearGradient></defs>
+ <g stroke="url(#ring)" stroke-width="1.2">
+ <ellipse cx="315" cy="279" rx="300" ry="139" transform="rotate(-19 315 279)" opacity=".7"/>
+ <ellipse cx="315" cy="279" rx="292" ry="174" transform="rotate(27 315 279)" opacity=".58"/>
+ <ellipse cx="315" cy="279" rx="175" ry="254" transform="rotate(38 315 279)" stroke-dasharray="3 6" opacity=".52"/>
+ </g>
+ <g class="beads"></g>
+</svg>
+<img class="crystal" src="/assets/link.webp" alt="" width="1280" height="1280" fetchpriority="high">
+<div class="planet win"><i data-icon="windows"></i></div>
+<div class="planet ios"><i data-icon="apple"></i></div>
+<div class="planet droid"><i data-icon="android"></i></div>
+</div></div>
+</div></section>
+<section id="downloads" class="wrap section downloads">
+<div class="heading"><div><div class="kicker">Downloads</div><h2>Choose your platform</h2></div><a class="textlink" href="/docs/#start">Installation guide <i data-icon="arrow"></i></a></div>
+<div class="platforms">
+<article class="download windows" id="get-windows"><div class="os"><i data-icon="windows"></i><div><div class="osname"><h3>Windows</h3><span>v0.6.1</span></div><p>Windows 10 / 11 · x64</p></div></div>
+<a class="btn get" href="https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Setup-x64.exe" aria-label="Download Setup for Windows"><i data-icon="download"></i>Download Setup</a>
+<div class="details"><span>EXE · 23.7 MB</span><a href="/docs/#windows">Unsigned installer <i data-icon="info"></i></a></div>
+</article>
+<article class="download android" id="get-android"><div class="os"><i data-icon="android"></i><div><div class="osname"><h3>Android</h3><span>v0.3</span></div><p>Android 10 or later</p></div></div>
+<a class="btn get" href="https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Android-0.3.apk" aria-label="Download APK for Android"><i data-icon="download"></i>Download APK</a>
+<div class="details"><span>APK · 710 KB</span><a href="/docs/#android">Debug build <i data-icon="info"></i></a></div>
+</article>
+<article class="download apple" id="get-apple"><div class="os"><i data-icon="apple"></i><div><div class="osname"><h3>iOS</h3><span>v0.3</span></div><p>iPhone · iOS 26 or later</p></div></div>
+<a class="btn get" href="https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-iOS-0.3-unsigned.ipa" aria-label="Download IPA for iOS"><i data-icon="download"></i>Download IPA</a>
+<div class="details"><span>IPA · 217 KB</span><a href="/docs/#apple">Requires signing <i data-icon="info"></i></a></div>
+</article>
+</div>
+<div class="download-note"><i data-icon="info"></i><p>Start with the Windows host. The mobile apps connect to it over Wi-Fi. <a href="/docs/#checksums">Verify downloads</a></p></div>
+</section>
+<section class="section wrap" id="features">
+<div class="heading"><div><div class="kicker">Features</div><h2>See OmniLink in action</h2></div><a class="textlink" href="/docs/#features">All features <i data-icon="arrow"></i></a></div>
+<div class="showcase"><div id="selectors" aria-label="Feature demos"></div><div class="preview" id="inline-demo"></div></div>
+<div class="extras">
+<a href="/docs/#vault"><i data-icon="lock"></i><h3>Vault</h3><p>Protect a file with a passphrase before sending it to your PC.</p></a>
+<a href="/docs/#dashboard"><i data-icon="activity"></i><h3>PC Dashboard</h3><p>Check memory, disk space and open windows from your phone.</p></a>
+<a href="/docs/#continue"><i data-icon="link"></i><h3>Continue on PC</h3><p>Send a web page or YouTube link straight to your big screen.</p></a>
+</div></section>
+<section class="wrap end"><div><div class="kicker">Getting started</div><h2>Pair in three steps.</h2><p>Open the Windows host, scan its QR code from your phone and confirm the matching code on your PC.</p><a class="btn secondary" href="/docs/">Read the guide <i data-icon="arrow"></i></a></div>
+<div class="pair-art" aria-hidden="true"><div class="pc-screen"><img src="/assets/logo.svg" alt=""><span>OmniLink</span><small>Pair device</small><i data-icon="qr"></i></div><div class="cell"><i data-icon="scan"></i></div></div>
+</section>
+</main>
+<dialog id="demo" aria-labelledby="demo-title"><div class="modal-head"><span>OmniLink demo</span><button aria-label="Close demo" id="dismiss"><i data-icon="close"></i></button></div><div class="preview" id="tour"></div><div class="demo-bottom"><h2 id="demo-title"></h2><p id="description"></p><div class="row"><div id="steps"></div><button class="btn primary" id="next">Next <i data-icon="arrow"></i></button></div></div></dialog><footer><div class="wrap">
+<div><a class="brand" href="/"><img src="/assets/logo.svg" width="30" height="30" alt="">OmniLink</a><p>Free and open source under the <a href="https://github.com/Heshan001/OmniLink/blob/main/LICENSE">MIT license</a>.</p></div>
+<div class="links"><a href="/#downloads">Downloads</a><a href="/docs/">Docs</a><a href="/docs/#privacy">Privacy</a><a href="https://github.com/Heshan001/OmniLink/issues">Report an issue <i data-icon="out"></i></a></div>
+</div></footer>
+</body></html>

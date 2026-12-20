@@ -2,9 +2,19 @@
 
 Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Windows runs the host and serves the same UI to the two phone clients.
 
+## Downloads and setup
+
+Windows users can download [Setup for Windows x64](https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Setup-x64.exe) or the portable ZIP. Setup installs for the current user, adds a Start menu shortcut and offers a desktop shortcut. Quit existing hosts before running the installer. The installer is unsigned.
+
+Mobile downloads are the [Android 0.3 debug APK](https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Android-0.3.apk) and [iOS 0.3 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-iOS-0.3-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
+
+The static website and product guide live in `site/`. Serve that directory as the web root without a build command. The website links to versioned GitHub release assets. When replacing downloads, check the file names, sizes, requirements and displayed SHA-256 values.
+
+To build the setup wizard on Windows, install NSIS 3 with Modern UI 2, then run `./windows/setup.ps1 -WindowsZip ./dist/OmniLink-Windows-x64.zip -OutputDirectory ./dist/setup` with makensis.exe on PATH. Use only the ZIP produced from your trusted checkout.
+
 ## Windows updates
 
-For the first install or to upgrade from 0.5.1 or earlier, quit the tray host and extract the full Windows ZIP into a new writable folder. Open **OmniLink.exe**. Keep using this same launcher after future updates. This applies to Windows x64 only.
+For the first install or to upgrade from 0.5.1 or earlier, quit the tray host. Run Setup or extract the full Windows ZIP into a new writable folder. Open **OmniLink.exe**. Keep using this same launcher after future updates. This applies to Windows x64 only.
 
 1. Select **Settings → Check for updates** on each Windows PC. This is a manual request to GitHub. No GitHub account or token is needed.
 2. Review the version, release notes and download size. Finish transfers and disconnect Desk Link, then choose **Download and restart**. Phones will disconnect while the host restarts. Windows may request network access for the new program path.
