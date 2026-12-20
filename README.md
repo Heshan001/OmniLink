@@ -2,13 +2,13 @@
 
 [Website and downloads](https://omnilink-beryl.vercel.app/#downloads) · [Feature guide](https://omnilink-beryl.vercel.app/docs/)
 
-Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Windows runs the host and serves the same UI to the two phone clients.
+Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Mobile 0.4 opens on QuickSend. Pairing a Windows host is optional and adds the PC dashboard.
 
 ## Downloads and setup
 
 Windows users can download [Setup for Windows x64](https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Setup-x64.exe) or the portable ZIP. Setup installs for the current user, adds a Start menu shortcut and offers a desktop shortcut. Quit existing hosts before running the installer. The installer is unsigned.
 
-Mobile downloads are the [Android 0.3 debug APK](https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Android-0.3.apk) and [iOS 0.3 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-iOS-0.3-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
+Mobile downloads are the [Android 0.4 debug APK](https://github.com/Heshan001/OmniLink/releases/download/mobile-v0.4/OmniLink-Android-0.4.apk) and [iOS 0.4 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/mobile-v0.4/OmniLink-iOS-0.4-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
 
 The static website and product guide live in `site/`. Serve that directory as the web root without a build command. The website links to versioned GitHub release assets. When replacing downloads, check the file names, sizes, requirements and displayed SHA-256 values.
 
@@ -28,7 +28,7 @@ Maintainers should publish a stable GitHub release tagged `vX.Y.Z` matching pack
 
 ## Desk Link for Windows 0.6.1
 
-Use 0.6.1 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Phone apps can stay on 0.3. No phone is required. Desk Link shares input between independent desktops.
+Use 0.6.1 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Direct transfers between phones require mobile 0.4. No phone is required. Desk Link shares input between independent desktops.
 
 1. On the receiving PC, open **Desk Link → Second PC → Allow connection**. The invitation lasts two minutes.
 2. On the PC with your keyboard and mouse, select **Desk Link → Main PC**. Choose where the second PC sits and choose the keyboard shortcut. If just one waiting PC is found, its address fills in automatically. Check it against the other screen or enter the address manually. Press **Connect**.
@@ -56,9 +56,13 @@ Choose sharing options on **both** PCs before pressing **Codes match**. Only opt
 
 The pointer maps across the rectangular bounds of each Windows desktop. Irregular multi-monitor layouts, protected windows, UAC, OS-reserved shortcuts, remote sessions and games using exclusive input may behave differently. Use a standard unlocked desktop. When the link ends the receiver attempts to release pressed keys and buttons. The helper has a watchdog for lost communication. No saved access or automatic reconnect.
 
-## Updating phone clients to 0.3
+## Phone to phone in mobile 0.4
 
-Stop the previous host from the tray. Extract the new Windows build to a fresh folder and update both mobile clients before using the new transfer protocol. If Android rejects a debug key mismatch, save any needed local files before uninstalling the old test APK and pairing the new build.
+Install 0.4 on both phones. Use the same private Wi-Fi and keep both apps open. Choose **Send file**, pick one local file and let the recipient scan the one-time QR from **Receive** within two minutes. Keep this code private. Review the file and approve saving it to Downloads → OmniLink on Android or Files → On My iPhone → OmniLink on iOS. Direct transfers start over if interrupted. Turbo, background transfers and Multi-Send below apply to the Windows dashboard.
+
+Run **bash tests/phones.sh** on macOS with Java 17, Xcode and a private network interface to check the two native stream implementations in both directions. The phone startup workflow takes a successful mobile build run ID.
+
+Use the website to download both mobile updates. Sign the IPA before installation. If Android rejects a debug key mismatch, save any needed local files before uninstalling the old test APK and pairing the new build.
 
 ## QuickSend Turbo
 
@@ -73,7 +77,7 @@ Update both the PC and phone. Start with **Send files**. From 1,000,000,000 byte
 ## Run on Windows
 
 1. Extract the entire portable Windows ZIP. Start OmniLink.exe on a trusted private network. The portable build includes Node and the .NET Framework helper. Windows 10/11 x64, .NET Framework 4.8 and Microsoft Edge are recommended. The test build is unsigned.
-2. Choose **Pair device**. On the same Wi-Fi, open OmniLink on your phone and choose **Scan QR code**. Allow camera access. Alternatively paste the link into the app. The link expires in two minutes.
+2. Choose **Pair device**. On the same Wi-Fi, open OmniLink on your phone and choose **Connect to PC → Scan QR code**. Allow camera access. Alternatively paste the link into the app. The link expires in two minutes.
 3. Check that both screens show the same six digits. Only allow your own devices. A paired phone can control the mouse, type in the focused window, send shortcuts, open links, manage regular windows, trim memory, lock the PC and exchange files.
 4. Use **Settings** to unpair a phone. The Windows tray icon reopens the window. Choose **Stop sharing and quit** to shut down the host. Closing the dashboard alone leaves the tray running.
 
@@ -99,7 +103,7 @@ On Windows the host uses loopback port 43780 and TCP 43781 on the first private 
 | Feature | Included behavior |
 |---|---|
 | RemoteX | Relative touchpad, clicks, media, volume, presentation shortcuts and a selection of keyboard shortcuts. Select Keyboard for a touch keyboard with key previews, haptics, arrows, shift and symbols. Tap Shift twice for caps lock. Select Type or paste for Sinhala or other Unicode text. Focus a text field on the PC first. |
-| QuickSend | Send files using the Windows host. Phone-to-phone traffic also passes through Windows. |
+| QuickSend | Send a file directly between phones or use the Windows dashboard for PC transfers and Multi-Send. |
 | Device Dashboard | CPU, RAM and disk gauges. Task manager lists eligible windows and their owner processes, with minimize, restore and confirmed close requests. RAM values can repeat across windows of a single process. Free up RAM trims minimized app working sets. Memory can refill as you use them. |
 | One Tap Lock | Confirm by default or enable one-tap lock in Settings. |
 | Continue on PC | Open HTTP and HTTPS links in the Windows default browser. On Android use Share → OmniLink in YouTube or a browser. Alternatively enable the floating shortcut from Open link, grant display-over-apps permission, copy a link and tap the bubble. Drag it to move, hold to hide. Clipboard access occurs on tap with the app in focus. Confirm before opening. Shared YouTube timestamps are preserved or you can enter one. Playback depends on the browser. iOS uses manual paste. |

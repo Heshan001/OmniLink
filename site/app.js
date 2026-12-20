@@ -83,7 +83,7 @@ if($('#sky')){
 }
 if($('#selectors')){
  const modes=[
-  ['transfer','QuickSend','Send a video to your PC or several paired devices over Wi-Fi. Large transfers can resume from saved progress.'],
+  ['transfer','QuickSend','Send a file directly to another phone over Wi-Fi. Scan a one-time QR code and approve the file to save it.'],
   ['mouse','Desk Link','Move the pointer across the screen edge to control a second Windows PC. Drag a file over or share copied text.'],
   ['phone','RemoteX','Turn your phone into a trackpad, keyboard or media remote. Pause a video from the sofa or advance a slide.']
  ];
@@ -93,7 +93,7 @@ if($('#selectors')){
   const phone=inside=>'<div class="mini-phone">'+inside+'</div>';
   const desktop=monitor('Windows PC','<img src="/assets/logo.svg" alt="">');
   const art=[
-   phone(icon('file')+'<small>Trip.mp4</small>')+'<div class="flying">'+icon('file')+'</div>'+monitor('Windows PC',icon('file')+'<div class="progress"></div>'),
+   phone(icon('file')+'<small>Trip.mp4</small>')+'<div class="flying">'+icon('file')+'</div>'+phone(icon('file')+'<small>Received</small>'),
    desktop+monitor('Second PC',icon('windows'))+'<div class="pointer"></div>',
    phone(icon('pause')+'<span>Pause</span>')+monitor('Media player','<div class="video">'+icon('play')+icon('pause')+'</div><div class="progress"></div>')
   ][i];
