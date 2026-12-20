@@ -19,7 +19,7 @@
 <header class="header"><div class="wrap bar">
 <a class="brand" href="/" aria-label="OmniLink home"><img src="/assets/logo.svg" width="38" height="38" alt="">OmniLink</a>
 <nav id="nav" aria-label="Main navigation"><a href="/#home">Home</a><a href="/#features">Features</a><a href="/#downloads">Downloads</a><a href="/docs/">Docs</a></nav>
-<div class="tools"><a class="git" href="https://github.com/Heshan001/OmniLink" aria-label="OmniLink on GitHub"><i data-icon="github"></i><span>GitHub</span><i data-icon="out"></i></a>
+<div class="tools">
 <a class="smallbtn" href="/#downloads"><i data-icon="download"></i>Download</a>
 <button id="menu" aria-expanded="false" aria-controls="nav" aria-label="Menu"><i data-icon="menu"></i></button></div>
 </div></header>
@@ -29,18 +29,19 @@
 <section id="start"><div class="kicker">OmniLink docs</div><h1>Getting started</h1>
 <p>Start with a Windows PC and a trusted local network. Your PC hosts the dashboard and stores shared files. Add a phone for remote control or a second PC for a shared keyboard and mouse.</p>
 <p>These are early builds. Keep the Windows host running while you use the mobile apps. Internet access is needed for downloads and update checks.</p></section>
+<section id="changes"><h2>What’s new in Windows 0.6.1</h2><p>OmniLink now refreshes the PC address automatically when your network changes. Desk Link can also suggest nearby PCs waiting for a connection. If a PC doesn’t appear, you can still enter its address manually.</p></section>
 <section id="windows"><h2><i data-icon="windows"></i>Windows 10 or 11</h2>
 <p>Version 0.6.1 · x64 · Unsigned installer</p>
 <ol><li>Finish transfers and quit any previous OmniLink host from the system tray.</li><li>Download <strong>OmniLink-Setup-x64.exe</strong>. Verify its <a href="#checksums">SHA-256 checksum</a>. Windows may flag the publisher as unknown. Only install a build you trust.</li><li>Run Setup. Choose whether to add a desktop shortcut, then choose <strong>Install</strong> and <strong>Finish</strong>.</li><li>Open OmniLink from the Start menu. Keep both devices on the same trusted network. Only allow network access on networks you trust.</li></ol>
 <p>Already on 0.6.0? Use <strong>Settings → Check for updates → Download and restart</strong>. The host reopens after the update. This disconnects paired phones temporarily. To remove the installed app, open Windows Settings → Apps → Installed apps → OmniLink. Your file library remains on the PC.</p>
-<a class="btn secondary" href="https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Setup-x64.exe"><i data-icon="download"></i>Download Setup</a><p>Prefer a portable copy? <a href="https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Windows-x64.zip">Download the ZIP</a>, extract the whole folder and run OmniLink.exe.</p></section>
+<a class="btn secondary" href="/downloads/OmniLink-Setup-x64.exe"><i data-icon="download"></i>Download Setup</a><p>Prefer a portable copy? <a href="/downloads/OmniLink-Windows-x64.zip">Download the ZIP</a>, extract the whole folder and run OmniLink.exe.</p></section>
 <section id="android"><h2><i data-icon="android"></i>Android</h2><p>Version 0.3 · Android 10 or later · Debug APK</p>
 <ol><li>Download the APK to your phone and open the file. Android may ask for permission to install from this source. Review the source and permissions before proceeding.</li><li>Open OmniLink and allow camera access when scanning your PC’s QR code. Allow notifications if you want background transfer progress.</li><li>Follow the <a href="#pairing">pairing steps</a>.</li></ol>
-<p>This test package uses a debug signature. Android may reject an update signed with a different key. Back up important files before removing a previous build. Removing it clears app data.</p><a class="btn secondary" href="https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Android-0.3.apk"><i data-icon="download"></i>Download APK</a></section>
+<p>This test package uses a debug signature. Android may reject an update signed with a different key. Back up important files before removing a previous build. Removing it clears app data.</p><a class="btn secondary" href="/downloads/OmniLink-Android-0.3.apk"><i data-icon="download"></i>Download APK</a></section>
 <section id="apple"><h2><i data-icon="apple"></i>iPhone</h2><p>Version 0.3 · iOS 26 or later · Unsigned IPA</p>
 <p>The IPA requires signing before installation. You need a valid Apple signing identity and a provisioning profile covering your device. This download does not include an Apple certificate.</p>
 <ol><li>Save the IPA to Files. Import it into your signing tool and use your own valid signing credentials.</li><li>Install the signed app on your registered iPhone. See <a href="https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices">Apple’s device installation guide</a> for provisioning details.</li><li>Allow local network and camera access to <a href="#pairing">pair with your PC</a>.</li></ol>
-<a class="btn secondary" href="https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-iOS-0.3-unsigned.ipa"><i data-icon="download"></i>Download IPA</a></section>
+<a class="btn secondary" href="/downloads/OmniLink-iOS-0.3-unsigned.ipa"><i data-icon="download"></i>Download IPA</a></section>
 <section id="pairing"><h2>Pair a phone</h2>
 <ol><li>Connect your PC and phone to the same trusted Wi-Fi or LAN. Avoid guest Wi-Fi that isolates devices.</li><li>On Windows, select <strong>Pair device</strong>. On your phone, open OmniLink and choose <strong>Scan QR code</strong>. Scan the code within two minutes.</li><li>Check that the numbers match on both devices, then approve the request on Windows. Pair only devices you trust to access files and control your PC.</li></ol>
 <p>Use <strong>Settings → Unpair</strong> on Windows to revoke access.</p></section>
@@ -66,9 +67,9 @@
 <details><summary>My IP changed. Do I need to restart?</summary><p>Windows 0.6.1 checks the private network address every two seconds. The previous pairing code expires. Reconnect Desk Link and pair phones again if needed.</p></details>
 <details><summary>Why is the second PC missing?</summary><p>Choose Allow connection again and enter the displayed address manually. Some networks block discovery on UDP 43782. The two computers must be able to reach each other on TCP 43781.</p></details>
 <details><summary>Can I use the mobile app without a PC?</summary><p>The mobile clients need a running Windows host. Pair the phone on a trusted local network to load the dashboard.</p></details>
-<p>Still stuck? <a href="https://github.com/Heshan001/OmniLink/issues">Open a GitHub issue</a>. Include your app and OS versions. Remove any secret codes, personal files and IP addresses from screenshots.</p></section>
+</section>
 </article></main><footer><div class="wrap">
-<div><a class="brand" href="/"><img src="/assets/logo.svg" width="30" height="30" alt="">OmniLink</a><p>Free and open source under the <a href="https://github.com/Heshan001/OmniLink/blob/main/LICENSE">MIT license</a>.</p></div>
-<div class="links"><a href="/#downloads">Downloads</a><a href="/docs/">Docs</a><a href="/docs/#privacy">Privacy</a><a href="https://github.com/Heshan001/OmniLink/issues">Report an issue <i data-icon="out"></i></a></div>
+<div><a class="brand" href="/"><img src="/assets/logo.svg" width="30" height="30" alt="">OmniLink</a><p>Free and open source under the <a href="/license.txt">MIT license</a>.</p></div>
+<div class="links"><a href="/#downloads">Downloads</a><a href="/docs/">Docs</a><a href="/docs/#privacy">Privacy</a><a href="/docs/#help">Troubleshooting</a></div>
 </div></footer>
 </body></html>

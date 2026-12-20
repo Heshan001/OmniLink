@@ -19,19 +19,16 @@ svg:not(.orbits){display:block;width:1.25em;height:1.25em;flex:none}
 .skip{position:fixed;top:-90px;left:12px;z-index:12;background:white;color:black;padding:10px 15px}
 .skip:focus{top:8px}
 .header{position:sticky;top:0;z-index:10;background:#070911da;backdrop-filter:blur(22px);border-bottom:1px solid var(--line)}
-.bar,.tools,.git,.brand,nav,.smallbtn,.actions,.btn,.trust,.trust span,.release,.row,.heading,.textlink,.os,.osname,.details,.details a,.download-note,.links,.links a,.modal-head{display:flex;align-items:center}
+.bar,.tools,.brand,nav,.smallbtn,.actions,.btn,.trust,.trust span,.release,.row,.heading,.textlink,.os,.osname,.details,.details a,.download-note,.links,.links a,.modal-head{display:flex;align-items:center}
 .bar{height:80px;justify-content:space-between}
 .brand{gap:11px;letter-spacing:-.8px;font-size:25px;font-weight:800;width:max-content}
 .brand img{display:block;filter:drop-shadow(0 2px 12px #3664ff40)}
-nav{gap:36px;margin-left:38px}
-nav a,.git,.links a{font-size:14px;color:#b7bfd1;font-weight:500}
+nav{gap:36px}
+nav a,.links a{font-size:14px;color:#b7bfd1;font-weight:500}
 nav a{position:relative;padding:12px 0}
-nav a:hover,nav a.active,.git:hover,.links a:hover{color:white}
+nav a:hover,nav a.active,.links a:hover{color:white}
 nav a.active:after{content:"";position:absolute;height:2px;left:0;right:0;bottom:3px;background:linear-gradient(90deg,#4aaaff,#8479ff);border-radius:5px}
 .tools{gap:26px}
-.git{gap:8px;color:#e7ebf9}
-.git svg{font-size:16px}
-.git [data-icon=out] svg{font-size:11px;color:#a8b1c6}
 .smallbtn,.btn{justify-content:center;gap:10px;font-weight:610;letter-spacing:-.02em;line-height:1.25;border-radius:14px;padding:0 24px;height:56px;font-size:15px;white-space:nowrap}
 .smallbtn{background:#f7f9ff;color:#0a1021;height:40px;padding:0 17px;font-size:14px;border-radius:11px;gap:8px}
 .smallbtn:hover{background:#d9e5ff;transform:translateY(-2px)}
@@ -199,7 +196,6 @@ dialog::backdrop{background:#02040ed9;backdrop-filter:blur(12px)}
  .details{gap:6px;font-size:11px}.showcase{grid-template-columns:45% 1fr}
 }
 @media(max-width:920px){
- .git span,.git [data-icon=out]{display:none}
  .bar{height:68px}.brand{font-size:23px}
  nav{gap:18px}nav a{font-size:13px}
  .stage{grid-template-columns:54% 46%}.stage-art{width:50%;right:-3%}
@@ -214,7 +210,7 @@ dialog::backdrop{background:#02040ed9;backdrop-filter:blur(12px)}
 @media(max-width:760px){
  :root{scroll-padding-top:70px}.wrap{width:89%}
  .bar{height:66px}.brand img{width:32px;height:32px}.brand{font-size:22px;gap:9px}
- .smallbtn{font-size:13px;padding:0 13px;height:36px}.git{display:none}
+ .smallbtn{font-size:13px;padding:0 13px;height:36px}
  #menu{display:grid;place-items:center;padding:6px}.tools{gap:9px}
  nav{display:none;position:absolute;inset:100% 0 auto;background:#0b0e1cfb;padding:16px 6% 27px;box-shadow:0 24px 35px #0007;border-bottom:1px solid var(--line)}
  nav.open{display:grid;gap:0}nav a{font-size:16px;width:max-content}
