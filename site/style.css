@@ -96,6 +96,7 @@ em{font-style:normal;color:transparent;background:linear-gradient(105deg,#56c6ff
 .details,.download-note{font-size:12px;color:#9ba6bb}
 .details a{gap:5px}
 .details a:hover{color:white}
+.upgrade-note{margin:14px 0 0;font-size:13px;line-height:1.5;color:#c5d2e9}
 .download-note{margin-top:22px;gap:8px;font-size:13px}
 .download-note a{color:#b7ccff;text-decoration:underline;text-underline-offset:3px;margin-left:4px}
 .showcase{display:grid;grid-template-columns:41% 1fr;gap:24px;align-items:stretch}
