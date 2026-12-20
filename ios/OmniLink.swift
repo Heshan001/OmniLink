@@ -12,6 +12,7 @@ struct OmniLink: App {
     @State private var link = ""
     @State private var showInput = false
     @State private var scanning = false
+    @State private var pairing = false
 
     var body: some Scene {
         WindowGroup {
@@ -24,7 +25,10 @@ struct OmniLink: App {
                         .safeAreaInset(edge: .bottom, spacing: 0) {
                             if client.ready { bar } else { Button("Back to pairing") { client.reset(); link = "" }.buttonStyle(.glass).padding(8) }
                         }
+                } else if !pairing {
+                    PhoneHome { pairing=true }
                 } else {
+                    ScrollView {
                     VStack(spacing: 20) {
                         Image(systemName: "link")
                             .font(.system(size: 45, weight: .medium)).foregroundStyle(.white)
@@ -53,8 +57,14 @@ struct OmniLink: App {
                                 .buttonStyle(.glass).controlSize(.large)
                         }
                         if !client.message.isEmpty { Text(client.message).font(.callout) }
+                        Button("Back to Home") { client.reset(); link="";showInput=false;pairing=false }
+                            .buttonStyle(.glass).controlSize(.large)
                     }.padding(32).environment(\.colorScheme, .light)
+                    }
                 }
+            }
+            .onChange(of:client.web != nil) { wasOpen,isOpen in
+                if wasOpen && !isOpen && client.message.isEmpty { pairing=false;link="";showInput=false }
             }
             .sheet(isPresented: $scanning) {
                 ZStack(alignment:.bottom) {
@@ -70,8 +80,9 @@ struct OmniLink: App {
                 client.picked((try? result.get()) ?? [])
             }
             .onOpenURL { url in
-                guard url.scheme == "omnilink" else { return }
+                guard url.scheme == "omnilink",url.host == "pair" else { return }
                 client.reset()
+                pairing=true
                 link = url.absoluteString
                 showInput = true
             }
@@ -101,20 +112,22 @@ struct OmniLink: App {
 }
 
 struct PairScanner: UIViewControllerRepresentable {
+    var prefix="omnilink://pair/"
     let scanned: (String?) -> Void
     @MainActor final class Receiver: NSObject, DataScannerViewControllerDelegate {
+        let prefix:String
         let scanned: (String?) -> Void
         var done = false
-        init(scanned: @escaping (String?) -> Void) { self.scanned = scanned }
+        init(prefix:String,scanned: @escaping (String?) -> Void) {self.prefix=prefix;self.scanned = scanned }
         func dataScanner(_ scanner: DataScannerViewController, didAdd added: [RecognizedItem], allItems: [RecognizedItem]) {
             for item in added {
-                if !done, case .barcode(let barcode) = item, let code = barcode.payloadStringValue, code.hasPrefix("omnilink://pair/") {
+                if !done, case .barcode(let barcode) = item, let code = barcode.payloadStringValue, code.hasPrefix(prefix) {
                     done=true;scanner.stopScanning();scanned(code);return
                 }
             }
         }
     }
-    func makeCoordinator() -> Receiver { Receiver(scanned: scanned) }
+    func makeCoordinator() -> Receiver { Receiver(prefix:prefix,scanned: scanned) }
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner=DataScannerViewController(recognizedDataTypes:[.barcode(symbologies:[.qr])], isHighlightingEnabled:true)
         scanner.delegate=context.coordinator

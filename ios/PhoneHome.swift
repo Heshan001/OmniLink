@@ -1,0 +1,211 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import VisionKit
+import AVFoundation
+import CoreImage.CIFilterBuiltins
+
+struct PhoneHome: View {
+    var pair:()->Void
+    @StateObject private var transfer=PhoneShare()
+    @State private var choosing=false
+    @State private var scanning=false
+    @State private var problem=""
+    @State private var sharing=false
+    var body: some View {
+        ScrollView {
+            VStack(spacing:18) {
+                Image(systemName:"link")
+                    .font(.system(size:36,weight:.semibold)).foregroundStyle(.white)
+                    .frame(width:74,height:74).background(.blue.gradient,in:.rect(cornerRadius:21))
+                Text("OmniLink").font(.largeTitle.bold())
+                if transfer.active { status } else { actions }
+            }.frame(maxWidth:500).padding(24)
+                .glassEffect(.regular,in:.rect(cornerRadius:34))
+                .padding(.horizontal,20).padding(.vertical,36)
+        }.scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.center,for:.alignment)
+        .environment(\.colorScheme,.light)
+        .fileImporter(isPresented:$choosing,allowedContentTypes:[.item]) { result in
+            if case .success(let url)=result {problem="";transfer.send(url)}
+            else if case .failure(let error)=result,(error as NSError).code != NSUserCancelledError {problem="Choose a readable file in Files."}
+        }
+        .sheet(isPresented:$scanning){
+            ZStack(alignment:.bottom){
+                PairScanner(prefix:"omnilink://send/") { code in
+                    scanning=false
+                    if let code {problem="";transfer.receive(code)}
+                    else {problem="Cannot start the camera. Try again."}
+                }.ignoresSafeArea()
+                VStack {
+                    Text("Scan the code on the sending phone.").padding().background(.regularMaterial,in:Capsule())
+                    Button("Cancel"){scanning=false}.buttonStyle(.glass)
+                }.padding()
+            }
+        }
+        .sheet(isPresented:$sharing){if let file=transfer.savedURL {Share(file:file)}}
+        .onDisappear {if !sharing {transfer.stop()} }
+    }
+    @ViewBuilder private var actions:some View {
+        Text("PHONE TO PHONE").font(.caption.bold()).tracking(1.4).foregroundStyle(.blue)
+        Text("Share directly with a nearby phone on the same Wi-Fi.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+        Button {choosing=true} label:{
+            Label("Send file",systemImage:"arrow.up.circle.fill").frame(maxWidth:.infinity)
+        }.buttonStyle(.glassProminent).controlSize(.large)
+        Button {
+            Task {
+                if DataScannerViewController.isSupported,await AVCaptureDevice.requestAccess(for:.video),DataScannerViewController.isAvailable {
+                    scanning=true
+                }else {problem="Allow camera access in Settings to scan a phone’s code."}
+            }
+        } label:{Label("Receive",systemImage:"qrcode.viewfinder").frame(maxWidth:.infinity)}
+            .buttonStyle(.glass).controlSize(.large)
+        if !problem.isEmpty {Text(problem).font(.callout).multilineTextAlignment(.center)}
+        Divider()
+        Button(action:pair){Label("Connect to PC",systemImage:"desktopcomputer").frame(maxWidth:.infinity)}
+            .buttonStyle(.glass).controlSize(.large)
+        Text("Remote control, PC files and more").font(.footnote).foregroundStyle(.secondary)
+    }
+    @ViewBuilder private var status:some View {
+        Text(transfer.title).font(.title2.bold())
+        if let qr=transfer.image {
+            Image(uiImage:qr).interpolation(.none).resizable().scaledToFit().frame(maxWidth:290).privacySensitive()
+        }
+        if let value=transfer.fraction {
+            ProgressView(value:value).tint(.blue)
+            Text(value,format:.percent.precision(.fractionLength(0))).monospacedDigit()
+        }
+        Text(transfer.detail).multilineTextAlignment(.center).foregroundStyle(.secondary)
+        if transfer.waiting {
+            Button("Save to Files"){transfer.approve()}.buttonStyle(.glassProminent).controlSize(.large)
+        }
+        if transfer.savedURL != nil {
+            Button("Share or open",systemImage:"square.and.arrow.up"){sharing=true}.buttonStyle(.glassProminent)
+        }
+        Button(transfer.finished ? "Done":"Cancel"){transfer.stop()}.buttonStyle(.glass).controlSize(.large)
+    }
+}
+
+@MainActor final class PhoneShare:ObservableObject {
+    @Published var active=false
+    @Published var waiting=false
+    @Published var finished=false
+    @Published var title=""
+    @Published var detail=""
+    @Published var image:UIImage?
+    @Published var fraction:Double?
+    @Published var savedURL:URL?
+    private var current:PhonePipe?
+    private var incoming:PhoneFile?
+    private var consent:DispatchSemaphore?
+    private func begin(_ text:String)->PhonePipe {
+        stop()
+        let pipe=PhonePipe()
+        current=pipe;active=true;title=text
+        detail="Keep both apps open on the same Wi-Fi."
+        UIApplication.shared.isIdleTimerDisabled=true
+        return pipe
+    }
+    func stop(){
+        current?.cancel();current=nil
+        consent?.signal();consent=nil;incoming=nil
+        active=false;waiting=false;finished=false;image=nil;fraction=nil;savedURL=nil
+        UIApplication.shared.isIdleTimerDisabled=false
+    }
+    func approve(){
+        guard waiting,let signal=consent else{return}
+        waiting=false;title="Receiving";signal.signal();consent=nil
+    }
+    private func display(_ code:String,_ file:PhoneFile){
+        let filter=CIFilter.qrCodeGenerator()
+        filter.message=Data(code.utf8)
+        filter.correctionLevel="M"
+        guard let output=filter.outputImage else {stop();return}
+        let scaled=output.transformed(by:CGAffineTransform(scaleX:10,y:10))
+        let extent=scaled.extent.insetBy(dx:-40,dy:-40)
+        let canvas=scaled.composited(over:CIImage(color:.white).cropped(to:extent))
+        guard let qr=CIContext().createCGImage(canvas,from:extent) else {stop();return}
+        image=UIImage(cgImage:qr);title="Ready to send"
+        detail=file.name+"\nOn the other phone, tap Receive and scan within 2 minutes. Keep this code private."
+    }
+    private func end(_ pipe:PhonePipe,_ heading:String,_ text:String,_ url:URL?=nil){
+        guard current===pipe else {return}
+        consent=nil;incoming=nil;waiting=false;finished=true;image=nil;fraction=nil
+        title=heading;detail=text;savedURL=url
+        UIApplication.shared.isIdleTimerDisabled=false
+    }
+    private func update(_ pipe:PhonePipe,_ text:String,_ value:Double){
+        guard current===pipe,!finished else{return}
+        image=nil;fraction=value;title=text;detail="Keep both apps open on the same Wi-Fi."
+    }
+    private nonisolated func progress(_ pipe:PhonePipe,_ text:String)->PhonePipe.Progress{
+        var last = -1
+        return {done,total in
+            let value=total==0 ? 1.0 : Double(done)/Double(total)
+            let step=Int(value*100)
+            if step==last {return}
+            last=step
+            DispatchQueue.main.async {self.update(pipe,text,value)}
+        }
+    }
+    private nonisolated func failure(_ pipe:PhonePipe,_ error:Error){
+        let message:String
+        switch error {
+        case PipeError.expired:message="The code expired. Choose Send file again."
+        case PipeError.file:message="Check file access and available storage."
+        default:message="Check Local Network access, Wi-Fi and free storage. Try a new code."
+        }
+        DispatchQueue.main.async {self.end(pipe,"Transfer interrupted",message)}
+    }
+    func send(_ url:URL){
+        let pipe=begin("Preparing file")
+        DispatchQueue.global(qos:.userInitiated).async {
+            defer {pipe.finish()}
+            let access=url.startAccessingSecurityScopedResource()
+            defer {if access {url.stopAccessingSecurityScopedResource()}}
+            do {
+                let values=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey])
+                guard values.isRegularFile==true,let count=values.fileSize else {throw PipeError.file}
+                let file=try PhoneFile(url.lastPathComponent,Int64(count))
+                let source=try FileHandle(forReadingFrom:url)
+                defer {try? source.close()}
+                try pipe.send(ip:PhonePipe.wifi(),file:file,source:source,offer:{ code in
+                    DispatchQueue.main.async {if self.current===pipe {self.display(code,file)}}
+                },progress:self.progress(pipe,"Sending"))
+                DispatchQueue.main.async {self.end(pipe,"File sent","The other phone saved your file.")}
+            }catch {self.failure(pipe,error)}
+        }
+    }
+    func receive(_ code:String){
+        let pipe=begin("Connecting")
+        let gate=DispatchSemaphore(value:0)
+        consent=gate
+        DispatchQueue.global(qos:.userInitiated).async {
+            defer {pipe.finish()}
+            do {
+                let file=try pipe.connect(code)
+                let manager=FileManager.default
+                let docs=try manager.url(for:.documentDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+                if let free=try docs.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,Int64(free)<file.bytes {throw PipeError.file}
+                DispatchQueue.main.async {
+                    guard self.current===pipe else {return}
+                    self.waiting=true;self.title="Incoming file"
+                    self.detail=file.name+"\n"+ByteCountFormatter.string(fromByteCount:file.bytes,countStyle:.file)+"\nOnly accept files you recognize."
+                }
+                guard gate.wait(timeout:.now()+110) == .success else {throw PipeError.expired}
+                let temporary=manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                guard manager.createFile(atPath:temporary.path,contents:nil,attributes:[.protectionKey:FileProtectionType.complete]) else {throw PipeError.file}
+                defer {try? manager.removeItem(at:temporary)}
+                let handle=try FileHandle(forWritingTo:temporary)
+                defer {try? handle.close()}
+                try pipe.receive(file:file,dest:handle,progress:self.progress(pipe,"Receiving"))
+                try handle.close()
+                let safeName=file.name.hasPrefix(".") ? "_"+file.name : file.name
+                let target=docs.appendingPathComponent(safeName)
+                let final=manager.fileExists(atPath:target.path) ? docs.appendingPathComponent(String(UUID().uuidString.prefix(6))+"-"+safeName) : target
+                try manager.moveItem(at:temporary,to:final)
+                try? pipe.saved()
+                DispatchQueue.main.async {self.end(pipe,"File received","Files → On My iPhone → OmniLink\n"+final.lastPathComponent,final)}
+            }catch {self.failure(pipe,error)}
+        }
+    }
+}
