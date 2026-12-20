@@ -6,7 +6,7 @@ on:
         description: Build target
         type: choice
         default: all
-        options: [all, android, ios, windows]
+        options: [all, android, ios, windows, mobile, phone-tests]
       mac_runner:
         description: Standard macOS build host
         type: choice
@@ -41,7 +41,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   android:
-    if: inputs.platform == 'all' || inputs.platform == 'android'
+    if: inputs.platform == 'all' || inputs.platform == 'mobile' || inputs.platform == 'android'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,8 +70,19 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 3
+  phone-tests:
+    if: inputs.platform == 'all' || inputs.platform == 'mobile' || inputs.platform == 'phone-tests'
+    runs-on: ${{ inputs.mac_runner }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: bash tests/phones.sh
   ios:
-    if: inputs.platform == 'all' || inputs.platform == 'ios'
+    if: inputs.platform == 'all' || inputs.platform == 'mobile' || inputs.platform == 'ios'
     runs-on: ${{ inputs.mac_runner }}
     steps:
       - uses: actions/checkout@v4
