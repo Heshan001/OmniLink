@@ -1,0 +1,87 @@
+name: Phone startup
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful mobile build run ID from this commit or its app-equivalent parent
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-test
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+      - name: Boot a clean Android device and verify the first screen
+        shell: bash
+        run: |
+          set -eo pipefail
+          sudo chown "$(id -u)" /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          image="system-images;android-35;google_apis;x86_64"
+          sdkmanager "emulator" "$image" > sdk.txt
+          echo no | avdmanager create avd -n smoke -k "$image" -d pixel_6
+          emulator -avd smoke -no-snapshot -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim > emulator.txt 2>&1 &
+          adb wait-for-device
+          until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done
+          adb shell input keyevent 82
+          adb install app-debug.apk
+          adb shell am start -W -n app.omnilink.local/.Main
+          sleep 3
+          adb shell uiautomator dump /sdcard/home.xml
+          adb pull /sdcard/home.xml
+          adb exec-out screencap -p > android.png
+          grep -q 'Send file' home.xml
+          grep -q 'Receive' home.xml
+          grep -q 'Connect to PC' home.xml
+          python3 - <<'PY'
+          import subprocess, re, xml.etree.ElementTree as ET
+          node=next(n for n in ET.parse('home.xml').iter('node') if 'Connect to PC' in n.get('text',''))
+          x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+          subprocess.check_call(['adb','shell','input','tap',str((x+r)//2),str((y+b)//2)])
+          PY
+          sleep 1
+          adb shell uiautomator dump /sdcard/pc.xml
+          adb shell cat /sdcard/pc.xml | grep 'Scan QR code' > /dev/null
+          adb shell input keyevent 4
+          sleep 1
+          adb shell uiautomator dump /sdcard/back.xml
+          adb shell cat /sdcard/back.xml | grep 'Send file' > /dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-start
+          path: android.png
+          retention-days: 1
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Launch the same source in iPhone Simulator
+        run: |
+          set -eo pipefail
+          xcrun simctl list devices available
+          id="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "iOS-26" in k for d in v if d["name"].startswith("iPhone")))')"
+          xcrun simctl boot "$id"
+          mkdir -p OmniLink.app
+          cp ios/Info.plist OmniLink.app/
+          plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator OmniLink.app/Info.plist
+          xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-ios26.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" ios/OmniLink.swift ios/Transfer.swift ios/PhonePipe.swift ios/PhoneHome.swift -o OmniLink.app/OmniLink
+          codesign --sign - OmniLink.app
+          xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" OmniLink.app
+          xcrun simctl launch "$id" app.omnilink.local
+          sleep 10
+          xcrun simctl io "$id" screenshot ios.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-start
+          path: ios.png
+          retention-days: 1
