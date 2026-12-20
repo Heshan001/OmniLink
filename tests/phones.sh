@@ -13,7 +13,7 @@ check(){
   cd "$1-$2-$3"
   ln -s ../apple apple
   export CLASSPATH=..
-  head -c "$3" /dev/urandom > input
+  if [ "$3" -eq 0 ]; then : > input; else head -c "$3" /dev/urandom > input; fi
   "$1" send "$ip" &
   pid=$!
   for i in {1..100}; do

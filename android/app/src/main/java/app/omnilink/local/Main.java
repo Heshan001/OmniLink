@@ -52,11 +52,12 @@ public class Main extends Activity {
     private EditText linkInput;
     private boolean awaitingOverlay, review, sessionReady;
     private String incoming;
-    @Override public void onCreate(Bundle b){super.onCreate(b);start(null);receive(getIntent());}
+    @Override public void onCreate(Bundle b){super.onCreate(b);home();receive(getIntent());}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receive(i);}
     private void receive(Intent i){
         if(Intent.ACTION_VIEW.equals(i.getAction())&&i.getDataString()!=null){
-            if(web==null)linkInput.setText(i.getDataString());
+            if(direct!=null){note("Finish the current transfer first.");return;}
+            if(web==null)start(i.getDataString());
             else new android.app.AlertDialog.Builder(this).setTitle("Pair another PC?")
                 .setMessage("This will leave your current session.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Pair",(d,n)->start(i.getDataString())).show();
@@ -74,7 +75,7 @@ public class Main extends Activity {
         if(!match.find()){note("Use Share → OmniLink, or copy a website or video link first.");return;}
         incoming=match.group();
         if(incoming.length()>8192){incoming=null;note("Link too long.");return;}
-        if(web==null||!sessionReady)note("Pair your PC first. Then review the link.");
+        if(web==null||!sessionReady)note("Choose Connect to PC to review this link.");
         deliver();
     }
     private void reviewClipboard(){
@@ -113,8 +114,25 @@ public class Main extends Activity {
         }
     }
 
-    private void start(String initial){
+    private PhoneShare direct;
+    private boolean onHome,scanPhone;
+    @Override public void onBackPressed(){
+        if(onHome){super.onBackPressed();return;}
+        if(direct!=null||web!=null){
+            new android.app.AlertDialog.Builder(this).setTitle(direct!=null?"Cancel transfer?":"Leave PC session?")
+                .setNegativeButton("Stay",null).setPositiveButton("Leave",(d,n)->{
+                    if(web!=null){stopService(new Intent(this,Transfer.class));stopService(new Intent(this,Bubble.class));}
+                    home();
+                }).show();
+        }else home();
+    }
+    @Override protected void onDestroy(){
+        if(direct!=null)direct.close();
+        super.onDestroy();
+    }
+    private void card(){
         sessionReady=false;
+        onHome=false;linkInput=null;
         if(web!=null){web.stopLoading();web.removeJavascriptInterface("OmniAndroid");web.destroy();web=null;}
         LinearLayout outer=base();
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
@@ -122,6 +140,49 @@ public class Main extends Activity {
         root.setBackground(background(0xbaffffff,0x84ffffff));
         LinearLayout.LayoutParams box=new LinearLayout.LayoutParams(-1,-2);box.setMargins(dp(22),0,dp(22),0);
         ScrollView scroll=new ScrollView(this);scroll.addView(root);outer.addView(scroll,box);setContentView(outer);
+    }
+    private TextView action(String label,boolean primary,Runnable handler){
+        text("",2,false).setPadding(0,dp(5),0,dp(5));
+        TextView button=text(label,17,true);
+        button.setTextColor(primary?Color.WHITE:0xff1249bd);
+        button.setBackground(primary?background(0xff298aff,0xff1855e5):background(0xfaffffff,0xafffffff));
+        button.setMinHeight(dp(55));
+        button.setOnClickListener(v->{v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);handler.run();});
+        return button;
+    }
+    private void home(){
+        if(direct!=null){direct.close();direct=null;}
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        card();onHome=true;scanPhone=false;
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.mark);root.addView(logo,dp(68),dp(68));
+        text("OmniLink",30,true);
+        text("PHONE TO PHONE",12,true).setTextColor(0xff1855c9);
+        text("Share directly with a nearby phone on the same Wi-Fi.",16,false);
+        action("↑    Send file",true,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),55));
+        action("↓    Receive",false,()->{
+            scanPhone=true;
+            new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                .setOrientationLocked(false).setBeepEnabled(false).setPrompt("Scan the code on the sending phone").initiateScan();
+        });
+        text("WINDOWS",12,true).setTextColor(0xff516281);
+        action("Connect to PC  ›",false,()->start(null));
+        text("Remote control, PC files and more",13,false).setTextColor(0xff526484);
+    }
+    private void phone(Uri uri,String code){
+        card();getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        text("QuickSend",25,true);
+        TextView line=text(uri!=null?"Preparing file…":"Connecting…",16,false);
+        ImageView image=new ImageView(this);image.setAdjustViewBounds(true);root.addView(image,-1,-2);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);bar.setVisibility(View.GONE);root.addView(bar,-1,dp(12));
+        TextView detail=text("Keep both apps open on the same Wi-Fi.",14,false);
+        TextView cancel=action("Cancel",false,this::home);
+        direct=new PhoneShare(this,line,image,bar,detail,cancel);
+        direct.begin(uri,code);
+    }
+    private void start(String initial){
+        card();scanPhone=false;
         ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.mark);root.addView(logo,dp(76),dp(76));
         text("OmniLink",30,true);
         text("On the same Wi-Fi, choose Pair device on your PC.",15,false);
@@ -137,6 +198,7 @@ public class Main extends Activity {
         TextView connect=text("Connect to this PC",16,true);connect.setTextColor(0xff1553ce);
         connect.setBackground(background(0xefffffff,0x99ffffff));connect.setMinHeight(dp(50));
         connect.setOnClickListener(v->pair(input.getText().toString().trim()));
+        action("Back to Home",false,this::home);
     }
     private void note(String msg){runOnUiThread(()->Toast.makeText(this,msg,Toast.LENGTH_LONG).show());}
     private void pair(String raw){
@@ -250,7 +312,7 @@ public class Main extends Activity {
         @JavascriptInterface public void ready(){runOnUiThread(()->{sessionReady=true;deliver();});}
         @JavascriptInterface public void bubble(){runOnUiThread(()->toggleOverlay());}
         @JavascriptInterface public boolean floating(){return Bubble.showing;}
-        @JavascriptInterface public void disconnect(){runOnUiThread(()->{stopService(new Intent(Main.this,Transfer.class));stopService(new Intent(Main.this,Bubble.class));start(null);});}
+        @JavascriptInterface public void disconnect(){runOnUiThread(()->{stopService(new Intent(Main.this,Transfer.class));stopService(new Intent(Main.this,Bubble.class));home();});}
         @JavascriptInterface public boolean file(String op,String data){
             try{
                 if(op.equals("begin")){
@@ -270,6 +332,10 @@ public class Main extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
+        if(code==55){
+            if(onHome&&result==RESULT_OK&&data!=null&&data.getData()!=null)phone(data.getData(),null);
+            return;
+        }
         if(code==41){
             selection.clear();
             if(result==RESULT_OK&&data!=null){
@@ -294,7 +360,14 @@ public class Main extends Activity {
         }
         IntentResult qr=IntentIntegrator.parseActivityResult(code,result,data);
         if(qr!=null){
-            if(qr.getContents()!=null){linkInput.setText(qr.getContents());pair(qr.getContents().trim());}
+            if(scanPhone){
+                scanPhone=false;
+                if(qr.getContents()!=null&&onHome){
+                    if(qr.getContents().startsWith("omnilink://send/"))phone(null,qr.getContents());
+                    else note("Scan the QR code from Send file on the other phone.");
+                }
+            }
+            else if(qr.getContents()!=null&&linkInput!=null){linkInput.setText(qr.getContents());pair(qr.getContents().trim());}
             else note("Scan cancelled. You can paste the pairing link instead.");
             return;
         }

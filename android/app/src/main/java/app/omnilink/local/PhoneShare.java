@@ -1,0 +1,139 @@
+package app.omnilink.local;
+
+import android.app.AlertDialog;
+import android.content.*;
+import android.graphics.*;
+import android.net.*;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.text.format.Formatter;
+import android.view.*;
+import android.widget.*;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.qrcode.QRCodeWriter;
+import org.json.JSONObject;
+import java.io.*;
+import java.net.*;
+import java.util.concurrent.*;
+
+final class PhoneShare {
+    private final Main app;
+    private final TextView line,detail,cancel;
+    private final ProgressBar bar;
+    private final ImageView image;
+    private final PhonePipe pipe=new PhonePipe();
+    private final CountDownLatch consent=new CountDownLatch(1);
+    private volatile boolean closed,approved;
+    private AlertDialog prompt;
+    private int last=-1;
+    private boolean sending;
+
+    PhoneShare(Main app,TextView line,ImageView image,ProgressBar bar,TextView detail,TextView cancel){
+        this.app=app;this.line=line;this.image=image;this.bar=bar;this.detail=detail;this.cancel=cancel;
+    }
+    void close(){
+        closed=true;consent.countDown();pipe.close();
+        if(prompt!=null)prompt.dismiss();
+    }
+    private void update(Runnable job){
+        app.runOnUiThread(()->{if(!closed&&!app.isFinishing()&&!app.isDestroyed())job.run();});
+    }
+    private InetAddress wifi()throws IOException{
+        ConnectivityManager cm=app.getSystemService(ConnectivityManager.class);
+        for(Network network:cm.getAllNetworks()){
+            NetworkCapabilities caps=cm.getNetworkCapabilities(network);
+            LinkProperties props=cm.getLinkProperties(network);
+            if(props==null||caps==null||!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))continue;
+            for(LinkAddress entry:props.getLinkAddresses()){
+                InetAddress ip=entry.getAddress();
+                if(ip instanceof Inet4Address&&ip.isSiteLocalAddress())return ip;
+            }
+        }
+        throw new IOException();
+    }
+    private Bitmap qr(String code)throws Exception{
+        int size=720;
+        var matrix=new QRCodeWriter().encode(code,BarcodeFormat.QR_CODE,size,size);
+        int[] pixels=new int[size*size];
+        for(int y=0;y<size;y++)for(int x=0;x<size;x++)pixels[y*size+x]=matrix.get(x,y)?0xff101e3d:Color.WHITE;
+        return Bitmap.createBitmap(pixels,size,size,Bitmap.Config.ARGB_8888);
+    }
+    private void progress(long done,long total){
+        int percent=total==0?100:(int)(100.0*done/total);
+        if(percent==last)return;
+        last=percent;
+        update(()->{
+            image.setVisibility(View.GONE);bar.setVisibility(View.VISIBLE);bar.setProgress(percent);
+            line.setText((sending?"Sending  ·  ":"Receiving  ·  ")+percent+"%");
+            detail.setText(Formatter.formatFileSize(app,done)+" of "+Formatter.formatFileSize(app,total));
+        });
+    }
+    private void send(Uri uri)throws Exception{
+        JSONObject info=Transfer.details(app,uri);
+        var file=new PhonePipe.FileInfo(info.getString("name"),info.getLong("size"));
+        try(InputStream stream=app.getContentResolver().openInputStream(uri)){
+            if(stream==null)throw new IOException();
+            pipe.send(wifi(),file,stream,code->{
+                Bitmap bitmap=qr(code);
+                update(()->{
+                    line.setText(file.name+"\n"+Formatter.formatFileSize(app,file.bytes));
+                    image.setImageBitmap(bitmap);
+                    detail.setText("On the other phone, tap Receive and scan within 2 minutes. Keep this code private.");
+                });
+            },this::progress);
+        }
+    }
+    private void receive(String code)throws Exception{
+        var file=pipe.connect(code);
+        if(file.bytes>Environment.getExternalStorageDirectory().getUsableSpace()){
+            finish("Not enough space","Free up storage and try again.");return;
+        }
+        update(()->{
+            prompt=new AlertDialog.Builder(app).setTitle("Save to Downloads?")
+                .setMessage(file.name+"\n"+Formatter.formatFileSize(app,file.bytes)+"\n\nOnly accept files you recognize.")
+                .setPositiveButton("Save",(d,n)->{approved=true;consent.countDown();})
+                .setNegativeButton("Decline",(d,n)->consent.countDown())
+                .setOnCancelListener(d->consent.countDown()).show();
+        });
+        if(!consent.await(110,TimeUnit.SECONDS)||!approved||closed){finish("Transfer cancelled","No file saved.");return;}
+        ContentResolver resolver=app.getContentResolver();
+        ContentValues row=new ContentValues();
+        row.put(MediaStore.Downloads.DISPLAY_NAME,file.name);
+        row.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/OmniLink");
+        row.put(MediaStore.Downloads.IS_PENDING,1);
+        Uri dest=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,row);
+        if(dest==null)throw new IOException();
+        boolean saved=false;
+        try{
+            try(OutputStream stream=resolver.openOutputStream(dest,"w")){
+                if(stream==null)throw new IOException();
+                pipe.receive(file,stream,this::progress);
+            }
+            if(closed)throw new IOException();
+            row.clear();row.put(MediaStore.Downloads.IS_PENDING,0);
+            if(resolver.update(dest,row,null,null)!=1)throw new IOException();
+            saved=true;
+        }finally{if(!saved)resolver.delete(dest,null,null);}
+        try{pipe.saved();}catch(Exception ignored){}
+        finish("File received","Saved in Downloads → OmniLink\n"+file.name);
+    }
+    private void finish(String title,String message){
+        update(()->{
+            if(prompt!=null)prompt.dismiss();
+            app.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            image.setVisibility(View.GONE);bar.setVisibility(View.GONE);
+            line.setText(title);detail.setText(message);cancel.setText("Done");
+        });
+    }
+    void begin(Uri uri,String code){
+        sending=uri!=null;
+        new Thread(()->{
+            try{
+                if(sending){send(uri);finish("File sent","The other phone saved your file.");}
+                else receive(code);
+            }catch(SocketTimeoutException e){finish("Timed out","Choose Send file again for a new code.");}
+            catch(Exception e){finish("Transfer interrupted","Use the same private Wi-Fi. Check file access and storage, then try a new code.");}
+            finally{pipe.close();}
+        },"PhoneShare").start();
+    }
+}
