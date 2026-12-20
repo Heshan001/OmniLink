@@ -135,7 +135,7 @@ export function deskLink({exe,live,loopbackTest,launch,ip,port}){
   tick.unref();
  }
  function control(b){
-  if(!live||!ip())fail('Connect Windows to your private network first.');
+  if(b.op!=='stop'&&(!live||!ip()))fail('Connect Windows to your private network first.');
   if(b.op==='stop')stop();
   else if(b.op==='hideBar'||b.op==='showBar'){
    if(state.phase!=='active'||!child)fail('Connect both PCs first.');
@@ -165,7 +165,7 @@ export function deskLink({exe,live,loopbackTest,launch,ip,port}){
      if(request!==outgoing||r.headers.upgrade!=='omnilink-desk'){s.destroy();return}
      attach(s,h,'main');
     });
-    const failed=()=>{if(request===outgoing)stop('Could not connect. Choose Allow connection on the second PC first.')};
+    const failed=()=>{if(request===outgoing)stop('Check the current address on the second PC, then choose Allow connection and retry.')};
     outgoing.on('error',failed);outgoing.on('response',r=>{r.resume();failed()});
    }
    startTimer();

@@ -316,9 +316,10 @@ test('Desk Link isolates two hosts, checks both approvals, routes input one way 
   const fixturePath=Buffer.from(helper.folder).toString('base64');
   helpers.push(helper);setImmediate(()=>helper.stdout.write('folder '+fixturePath+'\nready 1920 1080\n'));return helper;
  }
+ let secondIP='127.0.0.1';
  async function instance(deskPort){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'omni-desk-'));
-  const app=await start({live:true,port:0,lanPort:0,dir,loopbackTest:true,deskLaunch,deskPort});
+  const app=await start({live:true,port:0,lanPort:0,dir,loopbackTest:true,deskLaunch,deskPort,testAddress:deskPort?undefined:()=>secondIP});
   t.after(()=>{app.stop();fs.rmSync(dir,{recursive:true,force:true})});
   const post=async(route,b={},status=200)=>{
    const r=await fetch(app.url+'/'+route,{method:'POST',headers:{'X-Omni':'1',Authorization:'Bearer '+app.admin},body:JSON.stringify(b)});
@@ -417,7 +418,10 @@ test('Desk Link isolates two hosts, checks both approvals, routes input one way 
  await until(async()=>(await main.state()).phase==='active');
  assert.equal((await main.state()).text,false);
  assert.equal((await secondary.state()).files,false);
- await main.desk({op:'stop'});
+ secondIP=undefined;
+ await until(async()=>(await secondary.state()).phase==='idle'&&(await main.state()).phase==='idle');
+ assert.match((await secondary.state()).reason,/Network changed/);
+ assert.equal((await secondary.state()).available,false);
 });
 
 test('Desk Link rejects remote paths, disabled sharing and damaged files',async t=>{
@@ -455,7 +459,7 @@ test('Desk Link shows per-session choices only on Windows and text sharing start
   delete globalThis.document;
   if(save)Object.defineProperty(globalThis,'localStorage',save);else delete globalThis.localStorage;
  });
- const {renderDesk,deskAction}=await import('./web/desk.js');
+ const {renderDesk,deskAction,deskEdit}=await import('./web/desk.js');
  const desk={phase:'compare',peer:'192.168.0.2',code:'123456',role:'second',available:true};
  const render=(owner=true)=>renderDesk({owner,desk},(k,v)=>v,String);
  assert.equal(render(false),'');
@@ -471,6 +475,11 @@ test('Desk Link shows per-session choices only on Windows and text sharing start
  Object.assign(desk,{barHidden:true,barShortcut:true});
  assert.match(render(),/Show bar/);assert.match(render(),/Ctrl \+ Alt \+ H/);
  assert.match(render(),/Ctrl \+ Alt \+ F11/);
+ Object.assign(desk,{phase:'idle',nearby:['192.168.1.7']});
+ await deskAction('main');
+ assert.match(render(),/value="192.168.1.7"/);
+ deskEdit({id:'deskhost',value:'192.168.1.9'});
+ assert.match(render(),/value="192.168.1.9"/);
 });
 
 const updateFixture=()=>{
@@ -554,4 +563,77 @@ test('Windows package extraction checks ZIP structure, hash and app version with
  await assert.rejects(run('0'.repeat(64),'2.0.0'));
  await assert.rejects(run(sha,'3.0.0'),/version/);
  await run(sha,'2.0.0');
+});
+
+test('LAN rebinding recovers from offline startup, invalidates stale QR codes and moves the TLS listener',
+ {skip:!fs.existsSync('build/Bridge.exe')},async t=>{
+ const {default:tls}=await import('node:tls');
+ const {once}=await import('node:events');
+ const {X509Certificate}=await import('node:crypto');
+ let address;
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'omni-net-'));
+ const app=await start({live:true,bridge:async()=>({}),port:0,lanPort:0,dir,loopbackTest:true,testAddress:()=>address});
+ t.after(()=>{app.stop();fs.rmSync(dir,{recursive:true,force:true})});
+ async function post(route='state',fields={},status=200){
+  const r=await fetch(app.url+'/'+route,{method:'POST',headers:{'X-Omni':'1',Authorization:'Bearer '+app.admin},body:JSON.stringify(fields)});
+  const v=await r.json();assert.equal(r.status,status,JSON.stringify(v));return v;
+ }
+ async function wait(ip){
+  for(let i=0;i<250;i++){
+   const state=await post();
+   if(ip?state.ip===ip:!state.desk.available)return state;
+   await new Promise(r=>setTimeout(r,80));
+  }
+  assert.fail('Network switch timed out');
+ }
+ async function inspect(ip,port,fp){
+  const socket=tls.connect({host:ip,port:+port,rejectUnauthorized:false});
+  try{
+   await once(socket,'secureConnect');
+   const cert=new X509Certificate(socket.getPeerCertificate().raw);
+   assert.equal(cert.checkIP(ip),ip);
+   assert.equal(cert.fingerprint256.replaceAll(':','').toLowerCase(),fp);
+  }finally{socket.destroy()}
+ }
+ assert.equal((await post()).desk.available,false);
+ await post('invite',{},409);
+ address='127.0.0.1';const first=await wait(address);
+ const old=new URL((await post('invite')).url).pathname.slice(1).split('/');
+ await inspect(...old);
+ await post('desk',{op:'wait'});
+ address='127.0.0.2';const second=await wait(address);
+ assert.ok(second.epoch>first.epoch);
+ assert.equal(second.desk.phase,'waiting');
+ await assert.rejects(inspect(...old),{code:'ECONNREFUSED'});
+ await post('pair',{code:old[3],name:'Old phone'},403);
+ const fresh=new URL((await post('invite')).url).pathname.slice(1).split('/');
+ assert.equal(fresh[0],address);assert.equal(fresh[1],old[1]);assert.notEqual(fresh[2],old[2]);
+ await inspect(...fresh);
+ await post('pair',{code:fresh[3],name:'New phone'});
+ assert.equal((await post()).pending.length,1);
+ address=undefined;const offline=await wait();
+ assert.equal(offline.pending.length,0);
+ await post('desk',{op:'stop'});
+ address='127.0.0.1';assert.equal((await wait(address)).desk.phase,'idle');
+});
+test('Desk Link discovery only advertises while waiting and filters local, foreign and malformed datagrams',async()=>{
+ const {deskDiscovery,localNetwork}=await import('./windows/network.mjs');
+ const {EventEmitter}=await import('node:events');
+ const ip=address=>({family:'IPv4',address,netmask:'255.255.255.0'});
+ const network=localNetwork({vEthernet:[ip('172.19.0.1')],wifi:[ip('192.168.1.4')]});
+ assert.equal(network.address,'192.168.1.4');
+ assert.equal(localNetwork({wifi:[ip('8.8.8.8')]}),undefined);
+ let socket,sent;
+ const d=deskDiscovery(()=>socket=Object.assign(new EventEmitter(),{
+  bind(p,a,cb){cb()},setMulticastInterface(){},setMulticastTTL(n){assert.equal(n,1)},addMembership(){},
+  send(bytes){sent=bytes},close(){this.closed=true}
+ }));
+ d.update(network,'idle');assert.equal(socket,undefined);
+ d.update(network,'waiting');assert.equal(sent.toString(),'OmniLink/1 desk-waiting');
+ d.update(network,'active');assert.equal(socket.closed,true);
+ d.look();d.update(network,'idle');
+ for(const address of ['192.168.1.4','10.0.0.4','192.168.1.8'])socket.emit('message',sent,{address});
+ socket.emit('message',Buffer.from('anything else'),{address:'192.168.1.9'});
+ assert.deepEqual(d.nearby(),['192.168.1.8']);
+ d.stop();assert.deepEqual(d.nearby(),[]);
 });

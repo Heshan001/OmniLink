@@ -5,7 +5,7 @@ const choices=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',...Array.from({length:1
 const pref=(k,allowed,fallback)=>allowed.includes(localStorage['desk-'+k])?localStorage['desk-'+k]:fallback;
 const config={side:pref('side',Object.keys(positions),'right'),mods:pref('mods',Object.keys(mods),'3'),
  key:pref('key',choices,'K'),follow:localStorage['desk-follow']!=='false',host:localStorage['desk-host']||''};
-let role='main';
+let role='main',edited=false;
 function store(){
  for(const [k,v] of Object.entries(config))localStorage['desk-'+k]=v;
 }
@@ -31,8 +31,13 @@ export function renderDesk(state,btn,t){
  const disabled=s.available?'':'disabled';
  let content='';
  if(idle&&main){
+  const found=s.nearby||[],automatic=!edited&&found.length===1;
+  const host=automatic?found[0]:config.host;
   content=`<h2>Connect a second PC</h2><p>On the other computer, open Desk Link → Second PC → Allow connection. Enter the address shown there.</p>
-   <label>Second PC address<input id="deskhost" value="${t(config.host)}" placeholder="192.168.1.25" maxlength="15" autocomplete="off"></label>
+   <label>Second PC address<input id="deskhost" value="${t(host)}" placeholder="192.168.1.25" maxlength="15" autocomplete="off"></label>
+   ${automatic?'<small>Found a waiting PC. Check this address on its screen before connecting.</small>':
+    found.length?'<div class="flex">'+found.map(ip=>btn('desk:choose:'+ip,t(ip))).join('')+'</div>':
+    '<small>Looking for waiting PCs on this network. You can also enter an address manually.</small>'}
    <div class="keyheading">${icon('keyboard',18)} Keyboard switch</div>
    <div class="deskkeys"><select aria-label="Shortcut modifiers" id="deskmods">${options(mods,config.mods)}</select><b>+</b>
    <select aria-label="Shortcut key" id="deskkey">${options(Object.fromEntries(choices.map(v=>[v,v])),config.key)}</select></div>
@@ -43,7 +48,7 @@ export function renderDesk(state,btn,t){
   content=`<h2>${idle?'Receive mouse and keyboard input':'Waiting for the main PC'}</h2>
    <p>Open Desk Link on your main computer. Choose Main PC and enter this address.</p>
    <strong class="deskcode">${t(state.ip)}</strong>
-   <p>${idle?'A connection request is accepted for two minutes. You will still need to approve it.':'Allow only a computer you trust. This request expires in two minutes.'}</p>
+   <p>${idle?'For two minutes this PC will announce its availability on the LAN. Both screens must approve.':'Only approve a PC you trust. This address updates automatically if your network changes.'}</p>
    ${idle?btn('desk:wait','Allow connection','link','primary deskcta',disabled):end}`;
  }else if(s.phase==='compare'){
   content=`<h2>Do both codes match?</h2><p>${t(s.peer)} · ${main?'You will control this PC with your mouse and keyboard.':'This computer will be able to move your pointer, click and type.'}</p>
@@ -83,7 +88,7 @@ export function renderDesk(state,btn,t){
  <div class="glass deskhelp">${icon('keyboard',20)}<span>End sharing from either PC</span><kbd>Ctrl + Alt + F11</kbd></div></div>`;
 }
 export function deskEdit(el){
- if(el.id==='deskhost')config.host=el.value.trim();
+ if(el.id==='deskhost'){config.host=el.value.trim();edited=true}
  else if(el.id==='deskfollow')config.follow=el.checked;
  else if(el.id==='deskmods')config.mods=el.value;
  else if(el.id==='deskkey')config.key=el.value;
@@ -91,7 +96,12 @@ export function deskEdit(el){
  store();
 }
 export async function deskAction(op,code,api){
- if(['main','second'].includes(op)){role=op;return}
+ if(['main','second'].includes(op)){role=op;edited=false;return}
+ if(op==='choose'){config.host=code;edited=true;store();return}
+ if(op==='connect'){
+  config.host=document.getElementById('deskhost').value.trim();
+  store();edited=false;
+ }
  if(Object.hasOwn(positions,op)){config.side=op;store();return}
  if(op==='confirm')return api('desk',{op,code,files:document.getElementById('deskfiles')?.checked===true,
   text:document.getElementById('desktext')?.checked===true});

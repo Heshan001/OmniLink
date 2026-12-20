@@ -1,4 +1,5 @@
 import {deskLink} from './windows/desk.mjs';
+import {deskDiscovery,localNetwork} from './windows/network.mjs';
 import {updater} from './windows/update.mjs';
 import {turbo} from './windows/turbo.mjs';
 import fs from 'node:fs';
@@ -8,7 +9,8 @@ import http from 'node:http';
 import https from 'node:https';
 import {fileURLToPath} from 'node:url';
 import crypto from 'node:crypto';
-import {spawn,execFileSync} from 'node:child_process';
+import {spawn,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {createInterface} from 'node:readline';
 import {once} from 'node:events';
 import {pipeline} from 'node:stream/promises';
@@ -23,9 +25,7 @@ function requireThat(value,reason='Invalid request',status=400){
   if(!value)throw Object.assign(new Error(reason),{status});
 }
 const clean=(s,len=80)=>String(s??'').replace(/[\u0000-\u001f\u007f\u202a-\u202e<>]/g,'').trim().slice(0,len);
-function addresses(){
-  return Object.values(os.networkInterfaces()).flat().filter(i=>i.family==='IPv4'&&!i.internal&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address)).map(i=>i.address);
-}
+const execute=promisify(execFile);
 function nativeBridge(exe){
   const child=spawn(exe,[],{windowsHide:true,stdio:['pipe','pipe','ignore']});
   const pending=new Map();
@@ -46,7 +46,7 @@ const allowedKeys=['volUp','volDown','mute','next','previous','play','tab','ente
 const rules=['mute','play','hide','lock','layout'];
 const cpuSample=()=>os.cpus().reduce((p,c)=>[p[0]+c.times.idle,p[1]+Object.values(c.times).reduce((a,b)=>a+b,0)],[0,0]);
 
-export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loopbackTest=false,deskLaunch,deskPort,updateRoot}={}){
+export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loopbackTest=false,deskLaunch,deskPort,updateRoot,testAddress}={}){
   const local=dir||(live?path.join(process.env.LOCALAPPDATA,'OmniLink'):fs.mkdtempSync(path.join(os.tmpdir(),'omnilink-')));
   fs.mkdirSync(local,{recursive:true});
   const meta=path.join(local,'library.json'), helper=path.join(base,'build','Bridge.exe');
@@ -63,6 +63,46 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
   const run=bridge||(live?nativeBridge(helper):async()=>{requireThat(false,'Open the Windows app to use PC controls',409)});
   let pc={name:os.hostname(),id:'pc',type:'Windows'}, sample=cpuSample(),cpu=0,win={},invite,fp,main,lan,ip,active=false;
   const desk=deskLink({live,loopbackTest,launch:deskLaunch,exe:path.join(base,'build','Desk.exe'),ip:()=>ip,port:()=>deskPort||43781});
+  const discovery=deskDiscovery();
+  let epoch=0,networkStatus='Waiting for network',stopped=false,rebinding=false,watch;
+  const network=()=>loopbackTest?{address:testAddress?testAddress():'127.0.0.1'}:localNetwork(os.networkInterfaces());
+  function clearAddress(){
+    const old=lan;lan=ip=fp=invite=undefined;
+    waiting.clear();online.clear();discovery.stop();epoch++;
+    if(!['idle','waiting'].includes(desk.status().phase))desk.stop('Network changed. Connect again and compare the new codes.');
+    if(old){old.close();old.closeAllConnections()}
+  }
+  async function refreshNetwork(){
+    if(stopped||rebinding||restarting)return;
+    rebinding=true;
+    let candidate;
+    try{
+      const adapter=network(),next=adapter?.address;
+      if(next&&next===ip&&lan?.listening){
+        if(!loopbackTest)discovery.update(adapter,desk.status().phase);
+        return;
+      }
+      if(lan)clearAddress();
+      if(!next){networkStatus='Waiting for network';return}
+      networkStatus='Connecting to network';
+      const {stdout}=await execute(helper,['certificate',next],{windowsHide:true,encoding:'utf8',timeout:15000});
+      if(stopped||network()?.address!==next)return;
+      const cert=JSON.parse(stdout);
+      const server=candidate=https.createServer({pfx:Buffer.from(cert.pfx,'base64'),passphrase:cert.pass,minVersion:'TLSv1.2'},
+        (q,s)=>server===lan?handler(q,s,true):q.destroy());
+      server.on('upgrade',(req,socket,head)=>server===lan?desk.upgrade(req,socket,head):socket.destroy());
+      server.on('error',()=>{if(server===lan){networkStatus='Network unavailable · Retrying';clearAddress()}});
+      server.listen(lanPort,next);await once(server,'listening');
+      if(stopped||network()?.address!==next)return;
+      lan=server;ip=next;fp=cert.fingerprint;lanPort=server.address().port;epoch++;
+      if(!loopbackTest)discovery.update(adapter,desk.status().phase);
+    }catch(e){
+      networkStatus=e.code==='EADDRINUSE'?'Port in use · Retrying':'Network unavailable · Retrying';
+    }finally{
+      if(candidate&&candidate!==lan){candidate.close();candidate.closeAllConnections()}
+      rebinding=false;
+    }
+  }
   let streams=0,restarting=false;
   const updates=live&&updateRoot?updater({root:updateRoot,base,current:version,
     busy:()=>desk.status().phase!=='idle'||streams>0||transfers.size>0||quick.busy(),
@@ -113,6 +153,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
     return {d,size:code.moduleCount};
   }
   async function handler(req,res,isLAN){
+    const receivedEpoch=epoch;
     const reply=(body,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(body))};
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -140,6 +181,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
         let raw='';req.setEncoding('utf8');for await(const part of req){raw+=part;requireThat(raw.length<=12000,'Too much data',413)}
         try{b=JSON.parse(raw||'{}')}catch{requireThat(false)}
       }
+      if(isLAN)requireThat(receivedEpoch===epoch&&ip,'Network changed. Pair again.',409);
       if(route==='/pair'){
         requireThat(invite&&invite.expires>Date.now()&&invite.code===b.code,'Open a fresh pairing code on the PC',403);
         invite=null;
@@ -176,7 +218,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
         if(live)requireThat(lan&&ip,'Connect your PC to a private Wi-Fi network first.',409);
         invite={code:id(),expires:now+120000};
         const url=live?`omnilink://pair/${ip}/${lanPort}/${fp}/${invite.code}`:hostURL()+'/#join='+invite.code;
-        return reply({...qr(url),url,expires:invite.expires});
+        return reply({...qr(url),url,expires:invite.expires,epoch});
       }
       if(route==='/approve'){
         const [ticket,item]=[...waiting].find(([,v])=>v.id===b.id)||[];
@@ -199,9 +241,10 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       const visible=f=>f.from===user.id||f.to.includes(user.id);
       if(route.startsWith('/turbo/'))return await quick.handle({route,url,req,res,b,user,reply,visible});
       if(route==='/state'){
+        if(owner&&ip&&!loopbackTest&&b.findPC===true&&desk.status().phase==='idle')discovery.look();
         if(!owner&&Number.isFinite(b.battery)&&b.battery>=0&&b.battery<=100)user.battery=Math.round(b.battery);
         const devices=[{...pc,online:true},...store.devices.map(({secret,device,...d})=>({...d,online:now-online.get(d.id)<9500}))];
-        return reply({owner,live,version,canUpdate:owner&&!!updates,desk:owner?desk.status():undefined,me:user.id,ip:ip||'Local preview',devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
+        return reply({owner,live,version,epoch,canUpdate:owner&&!!updates,desk:owner?{...desk.status(),nearby:discovery.nearby()}:undefined,me:user.id,ip:ip||(live?networkStatus:'Local preview'),devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
           partial:quick.list(user),files:store.files.filter(visible).reverse(),pending:owner?[...waiting.values()].filter(v=>!v.token).map(({name,id,pin})=>({name,id,pin})):[],
           layouts:store.layouts.map(({id,name,items})=>({id,name,count:items.length})),rules:store.rules.slice(-30).reverse()});
       }
@@ -302,17 +345,13 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
   main=http.createServer((req,res)=>handler(req,res,false));
   main.listen(port,'127.0.0.1');await once(main,'listening');port=main.address().port;
   if(live){
-    ip=loopbackTest?'127.0.0.1':addresses()[0];
-    if(ip){
-      const cert=JSON.parse(execFileSync(helper,['certificate',ip],{windowsHide:true,encoding:'utf8'}));
-      fp=cert.fingerprint;
-      lan=https.createServer({pfx:Buffer.from(cert.pfx,'base64'),passphrase:cert.pass,minVersion:'TLSv1.2'},(q,s)=>handler(q,s,true));
-      lan.on('upgrade',desk.upgrade);
-      lan.listen(lanPort,ip);await once(lan,'listening');lanPort=lan.address().port;
-    }
+    await refreshNetwork();
+    watch=setInterval(refreshNetwork,loopbackTest&&testAddress?120:2000);watch.unref();
   }
   await tick();
-  return {url:hostURL(),admin,local,lanPort,stop(){desk.stop();clearInterval(timer);run.close?.();for(const s of [main,lan]){s?.close();s?.closeAllConnections()}}};
+  return {url:hostURL(),admin,local,get lanPort(){return lanPort},stop(){
+    stopped=true;clearInterval(watch);clearInterval(timer);desk.stop();clearAddress();run.close?.();main.close();main.closeAllConnections();
+  }};
 }
 if(path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const live=process.argv.includes('--host');

@@ -111,7 +111,7 @@ function list(vault=false,n=Infinity){
 function home(){
  const pc=state.devices[0],cnt=others().filter(d=>d.online).length;
  return `<section class="hero glass"><img class="devices" src="/art.svg" alt="">
- <div class="copy"><span class="badge"><i></i>${state.live?state.owner?(cnt?'Connected':'Ready to connect'):'Connected':'Local preview'}</span>
+ <div class="copy"><span class="badge"><i></i>${state.live?state.owner?(!state.desk?.available?'Waiting for network':cnt?'Connected':'Ready to connect'):'Connected':'Local preview'}</span>
  <h2>${t(pretty(pc.name))}</h2><p data-host="${t(pc.name)}">${I('display',16)} Windows <span>·</span>${I('wifi',16)} ${state.live?t(state.ip):'Local network'}</p>
  <div class="heroactions">${btn('send','Send files','send','primary')}${btn('go:remote','Remote','remote','clear')}</div></div></section>
  ${h('Quick actions')}<div class="shortcuts">${quick('link','Open link','link','blue')+quick('capture','Save positions','work','violet')+quick('hide','Hide windows','eye','teal')+quick('lock','Lock PC','lock','orange')}</div>
@@ -220,11 +220,20 @@ function touchpad(){
 async function refresh(force=false){
  if(!token||waiting)return;waiting=true;
  try{
-  const prev=state?.win.app,previousDesk=JSON.stringify(state?.desk);
-  state=await api('state',{battery});
+  const prev=state?.win.app,previousDesk=JSON.stringify(state?.desk),priorEpoch=state?.epoch,priorIP=state?.ip;
+  state=await api('state',{battery,findPC:page==='desk'&&!!$('#deskhost')});
+  if(state.owner&&priorEpoch!=null&&(priorEpoch!==state.epoch||priorIP!==state.ip)){
+   force=true;
+   if(modal.open&&$('#qr')&&$('#qr').dataset.epoch!==String(state.epoch)){
+    sheet('Network changed','<p>The previous QR code has expired. Open a new one when this PC is online.</p>'+btn('pair','New pairing code','qr','primary wide'));
+   }
+   if(state.desk?.available)notice('Network address updated · '+state.ip);
+  }
   if(offline){offline=false;notice('Connected again')}
   if(!$('#body')){frame();window.OmniAndroid?.ready?.()}
-  else if(page==='desk'){if(force||JSON.stringify(state.desk)!==previousDesk)render()}
+  else if(page==='desk'){
+   if(force||JSON.stringify(state.desk)!==previousDesk&&document.activeElement?.id!=='deskhost')render();
+  }
   else if(force||last!==JSON.stringify([page==='transfer'?state.partial:null,state.files,state.devices,state.layouts,state.rules])&&page!=='remote')render();
   else if($('#meters'))$('#meters').innerHTML=metrics();
   const overlay=$('[data-a=bubble]');
@@ -443,7 +452,7 @@ async function act(code){
  if(a==='pair'){
   const q=await api('invite');
   sheet('Pair a device',`<p>${state.live?'Use the same Wi-Fi. On your phone, open OmniLink → Scan QR code, or paste the link below.':'Preview mode is PC only. Open a second tab to test pairing.'}</p>
-  <svg id="qr" viewBox="-4 -4 ${q.size+8} ${q.size+8}" shape-rendering="crispEdges"><path fill="#101a36" d="${q.d}"/></svg>
+  <svg id="qr" data-epoch="${q.epoch}" viewBox="-4 -4 ${q.size+8} ${q.size+8}" shape-rendering="crispEdges"><path fill="#101a36" d="${q.d}"/></svg>
   <p>One use · Expires in 2 minutes</p>
   ${state.live?'<input aria-label="Pairing link" readonly value="'+t(q.url)+'">':'<a class="primary wide" href="'+t(q.url)+'" target="_blank" rel="noopener">Open test phone</a>'}`);return
  }

@@ -14,15 +14,21 @@ The updater trusts the public **Heshan001/OmniLink** GitHub Releases feed over H
 
 Maintainers should publish a stable GitHub release tagged `vX.Y.Z` matching package.json with the exact `OmniLink-Windows-x64.zip` asset from a tested Windows build. GitHub Actions artifacts, drafts and prereleases do not trigger updates. Check the published asset digest before announcing a release.
 
-## Desk Link for Windows 0.6.0
+## Desk Link for Windows 0.6.1
 
-Install the entire 0.6.0 Windows package on both PCs on a trusted private network. Quit the previous tray host first. Phone apps can stay on 0.3. No phone is required. Desk Link shares input between independent desktops.
+Use 0.6.1 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Phone apps can stay on 0.3. No phone is required. Desk Link shares input between independent desktops.
 
 1. On the receiving PC, open **Desk Link → Second PC → Allow connection**. The invitation lasts two minutes.
-2. On the PC with your keyboard and mouse, select **Desk Link → Main PC**. Choose where the second PC sits, enter its displayed private IPv4 address and choose the keyboard shortcut. Press **Connect**.
+2. On the PC with your keyboard and mouse, select **Desk Link → Main PC**. Choose where the second PC sits and choose the keyboard shortcut. If just one waiting PC is found, its address fills in automatically. Check it against the other screen or enter the address manually. Press **Connect**.
 3. Compare the six digits on the two actual screens. Only approve matching codes on computers you trust. Each connection requires fresh approval on both sides. This is a separate TLS session on the existing port 43781. The code is derived from the session's TLS exporter. This gives the main PC control of the receiving desktop.
 4. Rest the pointer briefly on the selected outside edge without holding a button. Move back across the shared edge to return. Switch the keyboard independently with **Ctrl + Alt + K** by default. Disable **Keyboard follows the mouse** for shortcut-only keyboard switching. Disconnect to change placement or shortcut.
 5. Check the visible Desk Link bar before typing. The main PC routes keyboard messages only when the control window has focus. If Windows prevents automatic activation, press the switch shortcut. Losing keyboard focus returns control locally. **Ctrl + Alt + F11** on either PC ends sharing. Closing the dashboard alone leaves the tray host running.
+
+### Network changes
+
+OmniLink rechecks the Windows private IPv4 address every two seconds, including after starting offline. The listener and dashboard follow a new address without a restart. The old QR code and pending approvals expire. Use **Pair device** again for phones if needed. A change interrupts live transfers and control sessions. Reconnect Desk Link and compare the codes again. Interrupted QuickSend transfers of 1 GB or more can resume by selecting the same file and recipients.
+
+During the two-minute **Allow connection** window the second PC advertises availability using local multicast on UDP 43782. The announcement contains no device name or pairing token. The main PC only uses the sender address as a suggestion. Some routers block multicast. Manual entry still works when the two PCs can reach each other on TCP 43781.
 
 ### Hide the control bar
 
