@@ -2,23 +2,29 @@
 
 [Website and downloads](https://omnilink-beryl.vercel.app/#downloads) · [Feature guide](https://omnilink-beryl.vercel.app/docs/)
 
-Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Mobile 0.6.2 opens directly on Overview with tabs for Transfers, Devices, Remote and Settings. Pairing a Windows host is optional and adds the PC dashboard.
+Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Mobile 0.7.0 opens directly on Overview with tabs for Transfers, Devices, Remote and Settings. Pairing a Windows host is optional and adds the PC dashboard.
 
 ## Downloads and setup
 
-Windows users can download [Setup for Windows x64](https://github.com/Heshan001/OmniLink/releases/download/v0.6.2/OmniLink-Setup-x64.exe) or the portable ZIP. Setup installs for the current user, adds a Start menu shortcut and offers a desktop shortcut. Quit existing hosts before running the installer. The installer is unsigned.
+Windows users can download [Setup for Windows x64](https://github.com/Heshan001/OmniLink/releases/download/v0.7.0/OmniLink-Setup-x64.exe) or the portable ZIP. Setup installs for the current user, adds a Start menu shortcut and offers a desktop shortcut. Quit existing hosts before running the installer. The installer is unsigned.
 
-Mobile downloads are the [Android 0.6.2 APK](https://github.com/Heshan001/OmniLink/releases/download/v0.6.2/OmniLink-Android-0.6.2.apk) and [iOS 0.6.2 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/v0.6.2/OmniLink-iOS-0.6.2-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
+Mobile downloads are the [Android 0.7.0 APK](https://github.com/Heshan001/OmniLink/releases/download/v0.7.0/OmniLink-Android-0.7.0.apk) and [iOS 0.7.0 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/v0.7.0/OmniLink-iOS-0.7.0-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
 
 The static website and product guide live in `site/`. Serve that directory as the web root without a build command. The website links to versioned GitHub release assets. When replacing downloads, check the file names, sizes, requirements and displayed SHA-256 values.
 
 To build the setup wizard on Windows, install NSIS 3 with Modern UI 2, then run `./windows/setup.ps1 -WindowsZip ./dist/OmniLink-Windows-x64.zip -OutputDirectory ./dist/setup` with makensis.exe on PATH. Use only the ZIP produced from your trusted checkout.
 
+## Nearby file sharing
+
+Keep both apps open on the same trusted private IPv4 LAN. Each installation displays a generated name. Select Send file on mobile Overview or Send files on Windows, choose one or more destinations, and accept each incoming file on the receiving device. Windows also supports dropping files into the open send dialog. Received Windows files appear in Transfers. Mobile sends one file per selection. For phone QR compatibility use Phone QR on the sender and Receive → Scan phone QR on the receiver.
+
+Discovery uses local DNS-SD (_omnilink._tcp.local, UDP 5353). File streams use a separate TCP listener with an ephemeral port and no PC control commands. The receiver key is checked against the advertisement. Advertisements and names are unauthenticated. Only use networks you trust, verify names with recipients, and decline unexpected requests. Allow local network access and private-network firewall access. Guest isolation or multicast filtering can block discovery. Nearby transfers need foreground apps and start over after interruption. Paired PC controls, the PC library and Desk Link remain separate.
+
 ## Mobile updates
 
-Open Settings → Check for updates. Checks use the public website only on request. Android verifies the downloaded APK and its signing certificate, then opens the Android installer for confirmation. The older debug builds need a fresh installation. Back up important data first. On iPhone, download the verified unsigned IPA and share it to your signing tool, then sign and install it using your valid profile. This release cannot retrofit an updater into an older installation.
+The apps check on launch and offer a newer version if one is available. Mobile checks use the public website. You can also open Settings → Check for updates. Android verifies the downloaded APK and its signing certificate, then opens the Android installer for confirmation. The older debug builds need a fresh installation. Back up important data first. On iPhone, download the verified unsigned IPA and share it to your signing tool, then sign and install it using your valid profile. This release cannot retrofit an updater into an older installation.
 
-After updating Windows, a phone receives only its own record and the connected PC in the paired device list. Multi-Send to several phones starts on the PC. To send directly between phones, return to mobile Overview. In the direct or paired file picker, select Files or Photo Library on iOS, Files or Gallery on Android.
+After updating Windows, a phone receives only its own record and the connected PC in the paired device list. Use nearby sharing to send to multiple devices. To send directly between phones, return to mobile Overview. In the direct or paired file picker, select Files or Photo Library on iOS, Files or Gallery on Android.
 
 ## Windows updates
 
@@ -34,7 +40,7 @@ Maintainers should publish a stable GitHub release tagged `vX.Y.Z` matching pack
 
 ## Desk Link for Windows
 
-Use 0.6.2 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Direct transfers between phones are available from mobile 0.4 onwards. No phone is required. Desk Link shares input between independent desktops.
+Use 0.7.0 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Direct transfers between phones are available from mobile 0.4 onwards. No phone is required. Desk Link shares input between independent desktops.
 
 1. On the receiving PC, open **Desk Link → Second PC → Allow connection**. The invitation lasts two minutes.
 2. On the PC with your keyboard and mouse, select **Desk Link → Main PC**. Choose where the second PC sits and choose the keyboard shortcut. If just one waiting PC is found, its address fills in automatically. Check it against the other screen or enter the address manually. Press **Connect**.
@@ -66,9 +72,9 @@ The pointer maps across the rectangular bounds of each Windows desktop. Irregula
 
 The native apps bundle the dashboard in mobile/ with the same artwork and icons as Windows. Android packages these files with Gradle and iOS uses ios/dashboard.sh. The dashboard works offline. Tap **Pair PC** to enter the Windows session. The separate dashboard bridge only handles local preferences, device information and native entry points. Direct transfer history stores up to 20 records locally. Clear or disable it in Settings.
 
-## Phone to phone in mobile 0.6.2
+## Phone QR compatibility
 
-Install 0.6.2 on both phones. Use the same private Wi-Fi and keep both apps open. Choose **Send file**, pick one local file and let the recipient scan the one-time QR from **Receive** within two minutes. Keep this code private. Review the file and approve saving it to Downloads → OmniLink on Android or Files → On My iPhone → OmniLink on iOS. Direct transfers start over if interrupted. Turbo, background transfers and Multi-Send below apply to the Windows dashboard.
+Choose Phone QR as a fallback for a private phone transfer. Keep the code private and scan within two minutes. Android saves to Downloads → OmniLink and iPhone saves to Files → On My iPhone → OmniLink.
 
 Run **bash tests/phones.sh** on macOS with Java 17, Xcode and a private network interface to check the two native stream implementations in both directions. The phone startup workflow takes a successful mobile build run ID.
 

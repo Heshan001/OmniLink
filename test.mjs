@@ -695,3 +695,24 @@ test('Nearby consent and browsing belong only to the PC owner',async t=>{
  await req('near/send?tag=fake&name=test',token,Buffer.from('xx'),403);
  await req('near/send?tag=fake&name=test',app.admin,Buffer.from('xx'),409);
 });
+test('Nearby DNS-SD finds a PC, rejects other subnets and removes goodbye records',async t=>{
+ const {discovery}=await import('./windows/nearby.mjs');
+ const {EventEmitter}=await import('node:events');
+ const wire=[],listeners=[];
+ function device(ip,alias){
+  const sock=new EventEmitter(),peers=new Map();
+  Object.assign(sock,{bind:(port,cb)=>cb(),setMulticastInterface(){},setMulticastTTL(){},addMembership(){},close(){},
+   send:(packet,port)=>wire.push({packet,port,address:ip})});
+  listeners.push(sock);
+  const stop=discovery({address:ip,netmask:'255.255.255.0'},alias+'-W-'+nearbyKeys().tag,45432,peers,()=>sock);
+  t.after(stop);return {peers,stop};
+ }
+ const first=device('192.168.8.3','Mint-Owl-33EEFF');
+ const second=device('192.168.8.4','Sky-Otter-14BB01');
+ device('192.168.9.6','Gold-Lynx-010204');
+ function dispatch(){for(const msg of wire.splice(0))for(const listener of listeners)listener.emit('message',msg.packet,msg)}
+ dispatch();
+ assert.deepEqual([...first.peers.values()].map(d=>d.name),['Sky-Otter-14BB01']);
+ assert.equal([...second.peers.values()][0].ip,'192.168.8.3');
+ second.stop();dispatch();assert.equal(first.peers.size,0);
+});

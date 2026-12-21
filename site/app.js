@@ -83,7 +83,7 @@ if($('#sky')){
 }
 if($('#selectors')){
  const modes=[
-  ['transfer','QuickSend','Send a file directly to another phone over Wi-Fi. Scan a one-time QR code and approve the file to save it.'],
+  ['transfer','QuickSend','Select nearby phones and PCs on your network. Each recipient can accept or decline the file.'],
   ['mouse','Desk Link','Move the pointer across the screen edge to control a second Windows PC. Drag a file over or share copied text.'],
   ['phone','RemoteX','Turn your phone into a trackpad, keyboard or media remote. Pause a video from the sofa or advance a slide.']
  ];

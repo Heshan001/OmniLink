@@ -124,9 +124,9 @@ export async function receive(socket,identity,approve,save){
  }catch(e){socket.destroy();throw e}
 }
 
-export function discovery(adapter,instance,port,peers){
+export function discovery(adapter,instance,port,peers,create=dgram.createSocket){
  const host='omni-'+instance.slice(-20)+'.local',full=instance+'.'+service;
- const udp=dgram.createSocket({type:'udp4',reuseAddr:true});
+ const udp=create({type:'udp4',reuseAddr:true});
  let timer,closed=false,last=0,ready=false;
  const records=[
   {name:service,type:'PTR',data:full},
@@ -158,7 +158,7 @@ export function discovery(adapter,instance,port,peers){
     const key=rec.type==='PTR'?rec.data:rec.name;
     const m=pattern.exec(key);
     if(!m||key===full)continue;
-    if(!rec.ttl){peers.delete(m[3]);continue}
+    if(!rec.ttl){if(peers.get(m[3])?.ip===r.address)peers.delete(m[3]);continue}
     if(rec.type==='PTR'){
      if(!all.some(a=>a.type==='SRV'&&a.name===key)&&queries.size<128&&!queries.has(key)){
       queries.set(key,true);ask(key,'SRV');
@@ -166,6 +166,7 @@ export function discovery(adapter,instance,port,peers){
      continue;
     }
     if(rec.data.port<1024||peers.size>=128&&!peers.has(m[3]))continue;
+    if(peers.has(m[3])&&peers.get(m[3]).ip!==r.address)continue;
     peers.set(m[3],{name:m[1],kind:{W:'Windows',A:'Android',I:'iPhone'}[m[2]],tag:m[3],ip:r.address,port:rec.data.port,expires:Date.now()+Math.min(24,rec.ttl)*1000});
    }
   }catch{}
