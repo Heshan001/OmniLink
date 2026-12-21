@@ -59,9 +59,19 @@ jobs:
           adb shell input keyevent 82
           adb install app-debug.apk
           adb shell am start -W -n app.omnilink.local/.Main
-          sleep 7
-          adb shell uiautomator dump /sdcard/home.xml
-          adb pull /sdcard/home.xml
+          sleep 12
+          adb exec-out screencap -p > android.png
+          adb logcat -d -b crash | tail -80
+          adb logcat -d -s chromium | tail -30
+          dump_screen() {
+            for attempt in {1..6}; do
+              adb shell uiautomator dump /sdcard/"$1".xml || true
+              if adb pull /sdcard/"$1".xml && grep -q "$2" "$1".xml; then return 0; fi
+              sleep 3
+            done
+            return 1
+          }
+          dump_screen home 'Overview'
           adb exec-out screencap -p > android.png
           grep -q 'Send file' home.xml
           grep -q 'Receive' home.xml
@@ -75,12 +85,10 @@ jobs:
           subprocess.check_call(['adb','shell','input','tap',str((x+r)//2),str((y+b)//2)])
           PY
           sleep 1
-          adb shell uiautomator dump /sdcard/pc.xml
-          adb shell cat /sdcard/pc.xml | grep 'Scan QR code' > /dev/null
+          dump_screen pc 'Scan QR code'
           adb shell input keyevent 4
           sleep 4
-          adb shell uiautomator dump /sdcard/back.xml
-          adb shell cat /sdcard/back.xml | grep 'Send file' > /dev/null
+          dump_screen back 'Send file'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
