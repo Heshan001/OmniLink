@@ -24,6 +24,9 @@ final class Dashboard extends WebView {
         settings.setJavaScriptEnabled(true);
         setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return true;}
+            @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){
+                owner.rendererLost(Dashboard.this);return true;
+            }
         });
         addJavascriptInterface(new Actions(),"HomeActions");
         loadUrl("file:///android_asset/index.html");

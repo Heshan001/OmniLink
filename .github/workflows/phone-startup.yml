@@ -99,6 +99,7 @@ jobs:
           path: |
             android.png
             home.xml
+            back.xml
             app.txt
           retention-days: 1
   ios:

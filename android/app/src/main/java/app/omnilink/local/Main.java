@@ -52,7 +52,11 @@ public class Main extends Activity {
     private EditText linkInput;
     private boolean awaitingOverlay, review, sessionReady;
     private String incoming;
-    @Override public void onCreate(Bundle b){super.onCreate(b);home();receive(getIntent());}
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        home();receive(getIntent());
+    }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receive(i);}
     private void receive(Intent i){
         if(Intent.ACTION_VIEW.equals(i.getAction())&&i.getDataString()!=null){
@@ -107,7 +111,7 @@ public class Main extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
-        if(dashboard!=null)dashboard.refresh();
+        if(onHome&&dashboard!=null)dashboard.refresh();
         if(awaitingOverlay){
             awaitingOverlay=false;
             if(Settings.canDrawOverlays(this))startForegroundService(new Intent(this,Bubble.class));
@@ -140,14 +144,28 @@ public class Main extends Activity {
         closeDashboard();
         super.onDestroy();
     }
+    private void detachDashboard(){
+        if(dashboard==null)return;
+        if(dashboard.getParent() instanceof ViewGroup parent)parent.removeView(dashboard);
+        dashboard.onPause();
+    }
     private void closeDashboard(){
         if(dashboard==null)return;
-        ((ViewGroup)dashboard.getParent()).removeView(dashboard);
+        detachDashboard();
         dashboard.removeJavascriptInterface("HomeActions");
         dashboard.destroy();dashboard=null;
     }
+    void rendererLost(Dashboard lost){
+        if(lost!=dashboard)return;
+        if(lost.getParent() instanceof ViewGroup parent)parent.removeView(lost);
+        dashboard=null;
+        lost.destroy();
+        if(onHome&&!isFinishing()&&!isDestroyed())getWindow().getDecorView().post(()->{
+            if(onHome&&dashboard==null&&!isDestroyed())home();
+        });
+    }
     private void card(){
-        closeDashboard();
+        detachDashboard();
         sessionReady=false;
         onHome=false;linkInput=null;
         if(web!=null){web.stopLoading();web.removeJavascriptInterface("OmniAndroid");web.destroy();web=null;}
@@ -171,10 +189,12 @@ public class Main extends Activity {
         if(direct!=null){direct.close();direct=null;}
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(web!=null){web.removeJavascriptInterface("OmniAndroid");root.removeView(web);web.destroy();web=null;}
-        closeDashboard();
         onHome=true;sessionReady=false;scanPhone=false;pendingRemote=false;linkInput=null;
         root=base();
-        dashboard=new Dashboard(this);root.addView(dashboard,-1,-1);setContentView(root);
+        if(dashboard==null)dashboard=new Dashboard(this);
+        root.addView(dashboard,-1,-1);setContentView(root);
+        dashboard.onResume();
+        dashboard.refresh();
     }
     void dashboardAction(Dashboard source,String action){
         if(!onHome||source!=dashboard)return;
