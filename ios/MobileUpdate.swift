@@ -4,6 +4,14 @@ import CryptoKit
 enum BuildInfo {
     static let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "Unknown"
     static let base="https://omnilink-beryl.vercel.app"
+    static func latest()async throws->Release{
+            let request=URLRequest(url:URL(string:BuildInfo.base+"/mobile.json")!,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
+            let (data,response)=try await URLSession.shared.data(for:request)
+            guard (response as? HTTPURLResponse)?.statusCode==200 else {throw URLError(.badServerResponse)}
+            let next=try JSONDecoder().decode(BuildInfo.Release.self,from:data)
+            guard next.version.range(of:#"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$"#,options:.regularExpression) != nil,next.ios.count==64 else {throw URLError(.badServerResponse)}
+            return next
+    }
     struct Release:Decodable {
         let version:String
         let ios:String
@@ -38,11 +46,7 @@ struct MobileUpdate:View {
         guard !busy else{return}
         busy=true;defer{busy=false}
         do {
-            let request=URLRequest(url:URL(string:BuildInfo.base+"/mobile.json")!,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
-            let (data,response)=try await URLSession.shared.data(for:request)
-            guard (response as? HTTPURLResponse)?.statusCode==200 else {throw URLError(.badServerResponse)}
-            let next=try JSONDecoder().decode(BuildInfo.Release.self,from:data)
-            guard next.version.range(of:#"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$"#,options:.regularExpression) != nil,next.ios.count==64 else {throw URLError(.badServerResponse)}
+            let next=try await BuildInfo.latest()
             if next.version.compare(BuildInfo.version,options:.numeric) == .orderedDescending{
                 release=next;message="Version "+next.version+" is available."
             }else {message="You’re up to date."}

@@ -159,6 +159,9 @@ final class PhonePipe {
             catch {closeFD(peer)}
         }
         closeFD(server)
+        try push(file,source,progress)
+    }
+    private func push(_ file:PhoneFile,_ source:FileHandle,_ progress:Progress)throws{
         try write(withUnsafeBytes(of:file.bytes.bigEndian){Data($0)}+Data(file.name.utf8))
         try expect(2)
         var done:Int64=0
@@ -186,6 +189,9 @@ final class PhonePipe {
         }
         guard status==0 else {throw PipeError.network}
         try handshake(secret,sending:false)
+        return try metadata()
+    }
+    private func metadata()throws ->PhoneFile{
         let meta=try read(263)
         guard meta.count>8,let name=String(data:meta.dropFirst(8),encoding:.utf8) else {throw PipeError.file}
         return try PhoneFile(name,meta.prefix(8).reduce(Int64(0)){($0<<8)|Int64($1)})
@@ -200,6 +206,33 @@ final class PhonePipe {
             done+=Int64(part.count);progress(done,file.bytes)
         }
         try dest.synchronize()
+    }
+    static func tag(_ data:Data)->String {SHA256.hash(data:data).prefix(16).map{String(format:"%02x",$0)}.joined()}
+    private func exchange(_ local:P256.KeyAgreement.PrivateKey,sending:Bool,expected:String?)throws {
+        timeout(8)
+        try rawWrite(local.publicKey.x963Representation)
+        let other=try rawRead(65)
+        if let expected, Self.tag(other) != expected {throw PipeError.network}
+        let secret=try local.sharedSecretFromKeyAgreement(with:P256.KeyAgreement.PublicKey(x963Representation:other))
+        try handshake(secret.withUnsafeBytes{Data($0)},sending:sending)
+    }
+    func nearbySend(ip:String,port:UInt16,tag:String,name:String,file:PhoneFile,source:FileHandle,progress:Progress)throws{
+        var addr=try Self.address(ip,port)
+        peer=try track(socket(AF_INET,SOCK_STREAM,0))
+        timeout(10)
+        let status=withUnsafePointer(to:&addr){p in
+            p.withMemoryRebound(to:sockaddr.self,capacity:1){Darwin.connect(peer,$0,socklen_t(MemoryLayout<sockaddr_in>.size))}
+        }
+        guard status==0 else{throw PipeError.network}
+        try exchange(P256.KeyAgreement.PrivateKey(),sending:true,expected:tag)
+        try write(Data(name.utf8))
+        try push(file,source,progress)
+    }
+    func incoming(fd:Int32,key:P256.KeyAgreement.PrivateKey)throws->(String,PhoneFile){
+        peer=try track(fd)
+        try exchange(key,sending:false,expected:nil)
+        guard let name=String(data:try read(26),encoding:.utf8),name.range(of:"^[A-Za-z0-9-]{1,26}$",options:.regularExpression) != nil else{throw PipeError.network}
+        return (name,try metadata())
     }
     func saved()throws{try write(Data([3]))}
 }

@@ -10,6 +10,7 @@ struct PhoneHome: View {
     let updates:()->Void
     var pair:(Bool)->Void
     @StateObject private var transfer=PhoneShare()
+    @EnvironmentObject var nearby:Nearby
     @State private var chosen:URL?
     @State private var scanning=false
     @State private var problem=""
@@ -52,13 +53,10 @@ struct PhoneHome: View {
             if let url=chosen {
                 ZStack {
                     Color.black.opacity(0.28).ignoresSafeArea()
-                    VStack(spacing:18){
-                        Image(systemName:"doc.fill").font(.largeTitle).foregroundStyle(.blue)
-                        Text("Selected file").font(.headline)
-                        Text(url.lastPathComponent).multilineTextAlignment(.center).lineLimit(4)
-                        Button("Send file"){chosen=nil;transfer.send(url)}.buttonStyle(.glassProminent).controlSize(.large)
-                        Button("Cancel"){chosen=nil;ImportFiles.releaseCopies([url])}.buttonStyle(.glass)
-                    }.padding(28).frame(maxWidth:400).background(.regularMaterial,in:.rect(cornerRadius:28)).padding()
+                    NearbyPicker(url:url,send:{targets in
+                        chosen=nil
+                        if targets.isEmpty {transfer.send(url)} else {transfer.sendNearby(url,targets)}
+                    },cancel:{chosen=nil;ImportFiles.releaseCopies([url])})
                 }
             }
         }
@@ -114,6 +112,8 @@ struct PhoneHome: View {
     @Published var image:UIImage?
     @Published var fraction:Double?
     @Published var savedURL:URL?
+    private var group=[PhonePipe]()
+    private var results=[String:String]()
     private var current:PhonePipe?
     private var incoming:PhoneFile?
     private var consent:DispatchSemaphore?
@@ -126,6 +126,7 @@ struct PhoneHome: View {
         return pipe
     }
     func stop(){
+        group.forEach{$0.cancel()};group=[];results=[:]
         current?.cancel();current=nil
         consent?.signal();consent=nil;incoming=nil
         active=false;waiting=false;finished=false;image=nil;fraction=nil;savedURL=nil
@@ -196,20 +197,63 @@ struct PhoneHome: View {
             }catch {self.failure(pipe,error)}
         }
     }
-    func receive(_ code:String){
-        let pipe=begin("Connecting")
+    func sendNearby(_ url:URL,_ targets:[Destination]){
+        let session=begin("Sending nearby")
+        let queue=DispatchGroup(),alias=Nearby.alias
+        for target in targets{
+            let pipe=PhonePipe()
+            group.append(pipe)
+            results[target.name]="Waiting for approval"
+            queue.enter()
+            DispatchQueue.global(qos:.userInitiated).async {
+                defer{pipe.finish();queue.leave()}
+                let access=url.startAccessingSecurityScopedResource()
+                defer{if access{url.stopAccessingSecurityScopedResource()}}
+                do{
+                    let file=try FileHandle(forReadingFrom:url)
+                    defer{try? file.close()}
+                    let info=try PhoneFile(url.lastPathComponent,Int64(try file.seekToEnd()))
+                    try file.seek(toOffset:0)
+                    var last = -1
+                    try pipe.nearbySend(ip:target.ip,port:target.port,tag:target.tag,name:alias,file:info,source:file){done,total in
+                        let pct=Int(100*Double(done)/Double(max(1,total)))
+                        if pct==last{return};last=pct
+                        DispatchQueue.main.async {self.mark(session,target.name,"\(pct)%")}
+                    }
+                    DispatchQueue.main.async {
+                        PhoneLog.record(info.name,info.bytes,"Sent")
+                        self.mark(session,target.name,"Sent")
+                    }
+                }catch{DispatchQueue.main.async {self.mark(session,target.name,"Declined or interrupted")}}
+            }
+        }
+        detail=results.map{$0.key+" · "+$0.value}.joined(separator:"\n")
+        queue.notify(queue:.main){
+            ImportFiles.releaseCopies([url])
+            self.end(session,"Transfer results",self.detail)
+        }
+    }
+    private func mark(_ session:PhonePipe,_ name:String,_ status:String){
+        guard current===session else{return}
+        results[name]=status
+        detail=results.map{$0.key+" · "+$0.value}.joined(separator:"\n")
+    }
+    func receive(_ code:String,accepted:(PhonePipe,String,PhoneFile)?=nil){
+        let initial=begin("Connecting")
+        let pipe=accepted?.0 ?? initial
+        current=pipe
         let gate=DispatchSemaphore(value:0)
         consent=gate
         DispatchQueue.global(qos:.userInitiated).async {
             defer {pipe.finish()}
             do {
-                let file=try pipe.connect(code)
+                let file=try accepted?.2 ?? pipe.connect(code)
                 let manager=FileManager.default
                 let docs=try manager.url(for:.documentDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
                 if let free=try docs.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,Int64(free)<file.bytes {throw PipeError.file}
                 DispatchQueue.main.async {
                     guard self.current===pipe else {return}
-                    self.waiting=true;self.title="Incoming file"
+                    self.waiting=true;self.title=accepted.map{"From "+$0.1} ?? "Incoming file"
                     self.detail=file.name+"\n"+ByteCountFormatter.string(fromByteCount:file.bytes,countStyle:.file)+"\nOnly accept files you recognize."
                 }
                 guard gate.wait(timeout:.now()+110) == .success else {throw PipeError.expired}
@@ -255,7 +299,7 @@ private struct OverviewScreen:UIViewRepresentable {
             let disk=try? FileManager.default.attributesOfFileSystem(forPath:NSHomeDirectory())
             let ip=(try? PhonePipe.wifi()) ?? ""
             let data:[String:Any]=[
-                "version":BuildInfo.version,"name":device.model,"ios":true,"os":"iOS "+device.systemVersion,
+                "version":BuildInfo.version,"name":Nearby.alias,"ios":true,"os":"iOS "+device.systemVersion,
                 "battery":Int((device.batteryLevel*100).rounded()),"ip":ip,"wifi":!ip.isEmpty,
                 "total":(disk?[.systemSize] as? NSNumber)?.int64Value ?? 0,
                 "free":(disk?[.systemFreeSize] as? NSNumber)?.int64Value ?? 0,

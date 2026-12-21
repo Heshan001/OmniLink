@@ -8,6 +8,10 @@ import Security
 
 @main
 struct OmniLink: App {
+    @StateObject private var nearby=Nearby()
+    @Environment(\.scenePhase) private var phase
+    @State private var nextVersion=""
+    @State private var checked=false
     @StateObject private var client = Client()
     @AppStorage("direct.dark") private var dark=false
     @State private var link = ""
@@ -64,6 +68,21 @@ struct OmniLink: App {
                     }
                 }
             }
+            .environmentObject(nearby)
+            .onChange(of:phase,initial:true){_,value in
+                if value == .active {nearby.start()} else if value == .background {nearby.stop()}
+            }
+            .sheet(isPresented:$nearby.offer,onDismiss:{nearby.incoming.stop()}){
+                IncomingSheet(share:nearby.incoming).interactiveDismissDisabled()
+            }
+            .task{
+                guard !checked else{return};checked=true
+                if let release=try? await BuildInfo.latest(),release.version.compare(BuildInfo.version,options:.numeric) == .orderedDescending {nextVersion=release.version}
+            }
+            .alert("OmniLink "+nextVersion+" available",isPresented:Binding(get:{!nextVersion.isEmpty},set:{if !$0{nextVersion=""}})){
+                Button("Review update"){client.updates=true}
+                Button("Later",role:.cancel){}
+            }message:{Text("Download the new IPA and sign it before installing.")}
             .preferredColorScheme(dark ? .dark : .light)
             .modifier(ImportPresentation(picker:client.picker))
             .sheet(isPresented:$client.updates){MobileUpdate()}
@@ -317,5 +336,19 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
         try? output?.close();output=nil
         if let file=fileURL {try? FileManager.default.removeItem(at:file.deletingLastPathComponent())}
         fileURL=nil
+    }
+}
+struct IncomingSheet:View {
+    @Environment(\.dismiss) var dismiss
+    @ObservedObject var share:PhoneShare
+    var body:some View{
+        VStack(spacing:22){
+            Image(systemName:"arrow.down.doc.fill").font(.largeTitle).foregroundStyle(.blue)
+            Text(share.title).font(.title2.bold())
+            Text(share.detail).multilineTextAlignment(.center)
+            if let value=share.fraction {ProgressView(value:value)}
+            if share.waiting{Button("Save to Files"){share.approve()}.buttonStyle(.glassProminent)}
+            Button(share.finished ? "Done":share.waiting ? "Decline":"Cancel"){share.stop();dismiss()}.buttonStyle(.glass)
+        }.padding(24).presentationDetents([.medium,.large])
     }
 }
