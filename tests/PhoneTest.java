@@ -7,7 +7,15 @@ import java.nio.file.*;
 public class PhoneTest {
     public static void main(String[] args)throws Exception{
         try(PhonePipe pipe=new PhonePipe()){
-            if(args[0].equals("push")){
+            if(args[0].equals("lookup")){
+                String[] rows=pipe.nearbyDirectory(InetAddress.getByName(args[1]),Integer.parseInt(args[2]),args[3],true);
+                if(rows.length!=2||!rows[0].equals("Laptop-W-"+args[3]))throw new IOException();
+                String[] peer=rows[1].split(" ");
+                try(var direct=new PhonePipe()){
+                    String[] reply=direct.nearbyDirectory(InetAddress.getByName(peer[0]),Integer.parseInt(peer[1]),peer[2],false);
+                    if(reply.length!=1||!reply[0].equals("Desktop-W-"+peer[2]))throw new IOException();
+                }
+            }else if(args[0].equals("push")){
                 File f=new File("input");
                 try(InputStream in=new FileInputStream(f)){
                     pipe.nearbySend(InetAddress.getByName(args[1]),Integer.parseInt(args[2]),args[3],"Sky-Fox-ABC123",

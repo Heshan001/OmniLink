@@ -51,3 +51,19 @@ for sender in windows android apple; do
     cd ..
   done
 done
+for phone in apple android; do
+  echo "Nearby laptop to desktop lookup from $phone"
+  mkdir "directory-$phone"
+  cd "directory-$phone"
+  ln -s ../apple apple
+  export CLASSPATH=..
+  windows directory "$ip" &
+  pid=$!
+  for i in {1..150}; do
+    [ -s ready ] && break
+    sleep 0.1
+  done
+  "$phone" lookup "$ip" $(cat ready)
+  wait "$pid"
+  cd ..
+done

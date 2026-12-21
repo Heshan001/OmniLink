@@ -100,10 +100,30 @@ export async function transmit(peer,alias,file,source,progress=()=>{},signal){
   await expect(3);
  }finally{socket.destroy()}
 }
-export async function receive(socket,identity,approve,save){
+// Short-lived hints contain only active Windows discovery records. A phone
+// checks each address directly before showing a name or initiating a transfer.
+export function directory(instance,peers,adapters,remote,includePeers,now=Date.now()){
+ const lines=[instance];
+ const adapter=adapters.find(a=>sameLAN(a,remote));
+ if(includePeers&&adapter){
+  const seen=new Set([remote,...adapters.map(a=>a.address)]);
+  for(const d of peers.values()){
+   if(d.kind!=='Windows'||!(d.expires>now)||seen.has(d.ip)||!sameLAN(adapter,d.ip))continue;
+   if(!Number.isInteger(d.port)||d.port<1024||d.port>65535||!/^[a-f0-9]{32}$/.test(d.tag))continue;
+   seen.add(d.ip);lines.push(d.ip+' '+d.port+' '+d.tag);
+   if(lines.length>=13)break;
+  }
+ }
+ return lines.join('\n');
+}
+
+export async function receive(socket,identity,approve,save,lookup){
  try{
   const {get,put}=await channel(socket,identity);
   const sender=(await get(26)).toString();
+  if(lookup&&(sender==='?nearby'||sender==='?self')){
+   await put(Buffer.from(lookup(sender==='?nearby')));socket.end();return;
+  }
   ensure(aliasPattern.test(sender));
   const header=await get(263);
   const bytes=Number(header.readBigUInt64BE());
@@ -234,15 +254,16 @@ export function nearby({alias,dir,commit}){
   const signature=adapters.map(a=>a.address+'/'+a.netmask).join(',');
   if(server&&ip===signature)return;
   stop();ip=signature;
+  const instance=alias+'-W-'+identity.tag;
   const listener=server=net.createServer(socket=>{
    if(active.size>=8||!adapters.some(a=>sameLAN(a,socket.remoteAddress))){socket.destroy();return}
    active.add(socket);
-   receive(socket,identity,approve,save).catch(()=>{}).finally(()=>active.delete(socket));
+   receive(socket,identity,approve,save,include=>directory(instance,peers,adapters,socket.remoteAddress,include)).catch(()=>{}).finally(()=>active.delete(socket));
   });
   listener.on('error',()=>{if(server===listener)stop()});
   listener.listen(0,adapters.length===1?adapters[0].address:'0.0.0.0',()=>{
    if(listener!==server)return;
-   const instance=alias+'-W-'+identity.tag,port=listener.address().port;
+   const port=listener.address().port;
    const channel=radio=presence(adapters,instance,port,peers);
    const services=adapters.map(a=>discovery(a,instance,port,peers,undefined,channel.ask));
    closeDNS=()=>services.forEach(close=>close());

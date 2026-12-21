@@ -5,7 +5,23 @@ import {once} from 'node:events';
 import {pipeline} from 'node:stream/promises';
 import assert from 'node:assert/strict';
 const [op,ip,port,tag]=process.argv.slice(2);
-if(op==='listen'){
+if(op==='directory'){
+ const laptop=keys(),pc=keys();
+ const confirm=net.createServer(),seed=net.createServer();
+ const fail=()=>{throw Error('Unexpected file request')};
+ confirm.listen(0,ip);await once(confirm,'listening');
+ seed.listen(0,ip);await once(seed,'listening');
+ fs.writeFileSync('ready',seed.address().port+' '+laptop.tag);
+ const [first]=await once(seed,'connection');seed.close();
+ await receive(first,laptop,fail,fail,include=>{
+  assert.equal(include,true);
+  return 'Laptop-W-'+laptop.tag+'\n'+ip+' '+confirm.address().port+' '+pc.tag;
+ });
+ const [second]=await once(confirm,'connection');confirm.close();
+ await receive(second,pc,fail,fail,include=>{
+  assert.equal(include,false);return 'Desktop-W-'+pc.tag;
+ });
+}else if(op==='listen'){
  const identity=keys(),server=net.createServer();
  server.listen(0,ip);await once(server,'listening');
  fs.writeFileSync('ready',server.address().port+' '+identity.tag);

@@ -6,7 +6,13 @@ import CryptoKit
         let pipe=PhonePipe()
         defer {pipe.finish()}
         let args=CommandLine.arguments
-        if args[1]=="listen" {
+        if args[1]=="lookup" {
+            let rows=try pipe.nearbyDirectory(ip:args[2],port:UInt16(args[3])!,tag:args[4],includePeers:true)
+            precondition(rows.count==2 && rows[0]=="Laptop-W-"+args[4])
+            let peer=rows[1].components(separatedBy:" ")
+            let result=try PhonePipe().nearbyDirectory(ip:peer[0],port:UInt16(peer[1])!,tag:peer[2],includePeers:false)
+            precondition(result==["Desktop-W-"+peer[2]])
+        }else if args[1]=="listen" {
             let key=P256.KeyAgreement.PrivateKey()
             let fd=socket(AF_INET,SOCK_STREAM,0)
             var addr=sockaddr_in()

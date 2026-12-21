@@ -64,7 +64,7 @@ export function presence(adapters,instance,tcp,peers,create=dgram.createSocket,c
   if(!allowed(introduced,ip,8000))return;
   let count=0;
   for(const p of peers.values()){
-   if(p.ip===ip||!p.directUntil||p.directUntil<=clock()||!host(adapter,p.ip))continue;
+   if(p.ip===ip||!(p.expires>clock())||!host(adapter,p.ip))continue;
    send(ip,'OL2 H '+p.ip);
    send(p.ip,'OL2 H '+ip);
    if(++count===12)break;
