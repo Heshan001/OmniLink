@@ -2,13 +2,13 @@
 
 [Website and downloads](https://omnilink-beryl.vercel.app/#downloads) · [Feature guide](https://omnilink-beryl.vercel.app/docs/)
 
-Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Mobile 0.7.5 opens directly on Overview with tabs for Transfers, Devices, Remote and Settings. Pairing a Windows host is optional and adds the PC dashboard.
+Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Mobile 0.7.6 opens directly on Overview with tabs for Transfers, Devices, Remote and Settings. Pairing a Windows host is optional and adds the PC dashboard.
 
 ## Downloads and setup
 
-Windows users can download [Setup for Windows x64](https://github.com/Heshan001/OmniLink/releases/download/v0.7.5/OmniLink-Setup-x64.exe) or the portable ZIP. Setup installs for the current user, adds a Start menu shortcut and offers a desktop shortcut. Quit existing hosts before running the installer. The installer is unsigned.
+Windows users can download [Setup for Windows x64](https://github.com/Heshan001/OmniLink/releases/download/v0.7.6/OmniLink-Setup-x64.exe) or the portable ZIP. Setup installs for the current user, adds a Start menu shortcut and offers a desktop shortcut. Quit existing hosts before running the installer. The installer is unsigned.
 
-Mobile downloads are the [Android 0.7.5 APK](https://github.com/Heshan001/OmniLink/releases/download/v0.7.5/OmniLink-Android-0.7.5.apk) and [iOS 0.7.5 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/v0.7.5/OmniLink-iOS-0.7.5-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
+Mobile downloads are the [Android 0.7.6 APK](https://github.com/Heshan001/OmniLink/releases/download/v0.7.6/OmniLink-Android-0.7.6.apk) and [iOS 0.7.6 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/v0.7.6/OmniLink-iOS-0.7.6-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
 
 The static website and product guide live in `site/`. Serve that directory as the web root without a build command. The website links to versioned GitHub release assets. When replacing downloads, check the file names, sizes, requirements and displayed SHA-256 values.
 
@@ -16,7 +16,7 @@ To build the setup wizard on Windows, install NSIS 3 with Modern UI 2, then run 
 
 ## Nearby file sharing
 
-Keep both apps open on the same trusted private IPv4 LAN. Each installation displays a generated name. Select Send file on mobile Overview or Send files on Windows, choose one or more destinations, and accept each incoming file on the receiving device. Windows also supports dropping files into the open send dialog. The receiver sees the sender, filename and size before transfer. Accept saves directly to Downloads → OmniLink on Windows and Android or Files → On My iPhone → OmniLink on iPhone. On Windows, Open folder is available from the transfer record. Existing files are preserved. Declined and expired requests do not save a file. Paired QuickSend uploads also require acceptance on Windows. Mobile sends one file per selection. For phone QR compatibility use Phone QR on the sender and Receive → Scan phone QR on the receiver.
+Keep both apps open on the same trusted private IPv4 LAN. Each installation displays a generated name. Select Send files on Overview, choose one or more files and destinations, and accept each incoming file on the receiving device. Mobile apps send the files in order to each recipient, with separate progress for each device. A declined file does not cancel later files. Windows also supports dropping files into the open send dialog. The receiver sees the sender, filename and size before transfer. Accept saves directly to Downloads → OmniLink on Windows and Android or Files → On My iPhone → OmniLink on iPhone. On Windows, Open folder is available from the transfer record. Existing files are preserved. Declined and expired requests do not save a file. Paired QuickSend uploads also require acceptance on Windows. Mobile sends one file per selection. For phone QR compatibility use Phone QR on the sender and Receive → Scan phone QR on the receiver.
 
 Open Overview on each device and use Refresh if someone is missing. Discovery uses local DNS-SD (_omnilink._tcp.local, UDP 5353) plus direct announcements and replies on UDP 43783. Windows and Android also announce via subnet broadcast. A Windows PC can introduce active clients on the same subnet by sharing their local IP addresses. If the phone only finds one PC, it can also ask that PC for active Windows endpoints over the existing encrypted transfer connection. Hints contain only local addresses, ports and temporary key fingerprints. The phone checks each PC directly before displaying its name. The directory fallback requires 0.7.3 or later. From 0.7.4 a Windows PC that sees an iPhone can also initiate a short-lived connection back to its advertised listener. The iPhone checks the PC identity and can use that connection for one user-selected send. The PC must approve the file as usual. Keep the apps open. iOS Files imports a temporary copy and needs free space for the selection. The iPhone send sheet keeps the recipients shown before opening the picker and shows a reconnecting status if one disappears. Tapping a device on Overview preselects it. Multi-send waits for all selected devices to be available. No saved pairings are advertised. File streams use a separate TCP listener with an ephemeral port and no PC control commands. The receiver key is checked against the advertisement. Advertisements and names are unauthenticated. Only use networks you trust, verify names with recipients, and decline unexpected requests. Allow local network access and private-network firewall access. Guest isolation or multicast filtering can block discovery. Nearby transfers need foreground apps and start over after interruption. Paired PC controls, the PC library and Desk Link remain separate.
 
@@ -40,7 +40,7 @@ Maintainers should publish a stable GitHub release tagged `vX.Y.Z` matching pack
 
 ## Desk Link for Windows
 
-Use 0.7.5 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Direct transfers between phones are available from mobile 0.4 onwards. No phone is required. Desk Link shares input between independent desktops.
+Use 0.7.6 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Direct transfers between phones are available from mobile 0.4 onwards. No phone is required. Desk Link shares input between independent desktops.
 
 1. On the receiving PC, open **Desk Link → Second PC → Allow connection**. The invitation lasts two minutes.
 2. On the PC with your keyboard and mouse, select **Desk Link → Main PC**. Choose where the second PC sits and choose the keyboard shortcut. If just one waiting PC is found, its address fills in automatically. Check it against the other screen or enter the address manually. Press **Connect**.
@@ -74,7 +74,7 @@ The native apps bundle the dashboard in mobile/ with the same artwork and icons 
 
 ## Phone QR compatibility
 
-Choose Phone QR as a fallback for a private phone transfer. Keep the code private and scan within two minutes. Android saves to Downloads → OmniLink and iPhone saves to Files → On My iPhone → OmniLink.
+Choose Phone QR as a fallback for a private phone transfer. When sharing multiple files, choose QR per file and scan each new code separately. Keep the code private and scan within two minutes. Android saves to Downloads → OmniLink and iPhone saves to Files → On My iPhone → OmniLink.
 
 Run **bash tests/phones.sh** on macOS with Java 17, Xcode and a private network interface to check the two native stream implementations in both directions. The phone startup workflow takes a successful mobile build run ID.
 
