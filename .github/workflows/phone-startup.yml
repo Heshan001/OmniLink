@@ -39,23 +39,27 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
           mkdir -p "$ANDROID_AVD_HOME"
-          image="system-images;android-35;google_apis;x86_64"
+          image="system-images;android-33;google_apis;x86_64"
           sdkmanager "emulator" "$image" > sdk.txt
           echo no | avdmanager create avd -n smoke -k "$image" -d pixel_5 --force
           emulator -list-avds
           emulator -accel-check
           adb start-server
+          adb(){ timeout 45 "$ANDROID_HOME/platform-tools/adb" "$@"; }
           emulator -avd smoke -port 5554 -no-snapshot -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -camera-back none -camera-front none -memory 3072 -cores 2 -no-metrics > emulator.txt 2>&1 &
           pid=$!
           trap 'tail -60 emulator.txt' EXIT
           for i in {1..90}; do
             kill -0 "$pid" || exit 1
-            if timeout 3 adb -e shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+            if timeout 3 "$ANDROID_HOME/platform-tools/adb" -e shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
             sleep 2
           done
           adb devices
           adb -e shell getprop sys.boot_completed | grep -q 1
           sleep 5
+          adb shell wm size 720x1520
+          adb shell wm density 300
+          sleep 3
           adb shell input keyevent 82
           adb install app-debug.apk
           adb logcat -v brief -s AndroidRuntime:E chromium:E ActivityTaskManager:I > app.txt &
@@ -63,7 +67,7 @@ jobs:
           adb shell am start -W -n app.omnilink.local/.Main
           sleep 12
           adb shell screencap -p /sdcard/android.png && adb pull /sdcard/android.png || true
-          adb wait-for-device
+          timeout 20 adb wait-for-device
           adb logcat -d -b crash | tail -80
           adb logcat -d -s chromium | tail -30
           dump_screen() {
