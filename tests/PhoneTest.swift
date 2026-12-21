@@ -1,10 +1,37 @@
 import Foundation
+import CryptoKit
 
 @main struct PhoneTest {
     static func main() throws {
         let pipe=PhonePipe()
         defer {pipe.finish()}
-        if CommandLine.arguments[1]=="send" {
+        let args=CommandLine.arguments
+        if args[1]=="listen" {
+            let key=P256.KeyAgreement.PrivateKey()
+            let fd=socket(AF_INET,SOCK_STREAM,0)
+            var addr=sockaddr_in()
+            addr.sin_family=sa_family_t(AF_INET);addr.sin_len=UInt8(MemoryLayout<sockaddr_in>.size)
+            var len=socklen_t(MemoryLayout<sockaddr_in>.size)
+            let ok=withUnsafeMutablePointer(to:&addr){p in
+                p.withMemoryRebound(to:sockaddr.self,capacity:1){
+                    bind(fd,$0,len)==0 && listen(fd,2)==0 && getsockname(fd,$0,&len)==0
+                }
+            }
+            precondition(ok)
+            let info=String(UInt16(bigEndian:addr.sin_port))+" "+PhonePipe.tag(key.publicKey.x963Representation)
+            try info.write(toFile:"ready",atomically:true,encoding:.utf8)
+            let (_,file)=try pipe.incoming(fd:accept(fd,nil,nil),key:key)
+            FileManager.default.createFile(atPath:"output",contents:nil)
+            let handle=FileHandle(forWritingAtPath:"output")!
+            try pipe.receive(file:file,dest:handle,progress:{_,_ in})
+            try handle.close()
+            try pipe.saved()
+        }else if args[1]=="push" {
+            let input=FileHandle(forReadingAtPath:"input")!
+            let bytes=try input.seekToEnd()
+            try input.seek(toOffset:0)
+            try pipe.nearbySend(ip:args[2],port:UInt16(args[3])!,tag:args[4],name:"Sky-Fox-ABC123",file:PhoneFile("සිංහල 🌍.bin",Int64(bytes)),source:input,progress:{_,_ in})
+        }else if CommandLine.arguments[1]=="send" {
             let input=FileHandle(forReadingAtPath:"input")!
             let bytes=try input.seekToEnd()
             try input.seek(toOffset:0)

@@ -21,3 +21,5 @@ and ZXing Core (ZXing authors) under Apache License 2.0.
 https://github.com/journeyapps/zxing-android-embedded
 https://github.com/zxing/zxing
 https://www.apache.org/licenses/LICENSE-2.0
+
+Windows Nearby discovery bundles dns-packet 5.6.1 and @leichtgewicht/ip-codec 2.0.5 with esbuild 0.25.12. See vendor/dns-packet.LICENSE and vendor/ip-codec.LICENSE.

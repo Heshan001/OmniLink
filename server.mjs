@@ -1,3 +1,4 @@
+import {nearby,nickname} from './windows/nearby.mjs';
 import {deskLink} from './windows/desk.mjs';
 import {deskDiscovery,localNetwork} from './windows/network.mjs';
 import {updater} from './windows/update.mjs';
@@ -53,6 +54,11 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
   let store=fs.existsSync(meta)?JSON.parse(fs.readFileSync(meta,'utf8')):{files:[],devices:[],layouts:[],rules:[]};
   function save(){fs.writeFileSync(meta+'.tmp',JSON.stringify(store));fs.renameSync(meta+'.tmp',meta)}
   const admin=id(), waiting=new Map(), online=new Map(), transfers=new Map();
+  if(!store.nearbyName){store.nearbyName=nickname();save()}
+  const near=nearby({alias:store.nearbyName,dir:local,commit:item=>{
+    store.files.push(item);
+    try{save()}catch(e){store.files.pop();fs.rmSync(path.join(local,item.id),{force:true});throw e}
+  }});
   const quick=turbo({local,store,save,requireThat,id,clean});
   function discard(job){
     transfers.delete(job.item.id);
@@ -68,7 +74,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
   const network=()=>loopbackTest?{address:testAddress?testAddress():'127.0.0.1'}:localNetwork(os.networkInterfaces());
   function clearAddress(){
     const old=lan;lan=ip=fp=invite=undefined;
-    waiting.clear();online.clear();discovery.stop();epoch++;
+    waiting.clear();online.clear();near.stop();discovery.stop();epoch++;
     if(!['idle','waiting'].includes(desk.status().phase))desk.stop('Network changed. Connect again and compare the new codes.');
     if(old){old.close();old.closeAllConnections()}
   }
@@ -78,6 +84,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
     let candidate;
     try{
       const adapter=network(),next=adapter?.address;
+      if(!loopbackTest)near.update(adapter,false);
       if(next&&next===ip&&lan?.listening){
         if(!loopbackTest)discovery.update(adapter,desk.status().phase);
         return;
@@ -105,7 +112,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
   }
   let streams=0,restarting=false;
   const updates=live&&updateRoot?updater({root:updateRoot,base,current:version,
-    busy:()=>desk.status().phase!=='idle'||streams>0||transfers.size>0||quick.busy(),
+    busy:()=>near.busy()||desk.status().phase!=='idle'||streams>0||transfers.size>0||quick.busy(),
     restart:slot=>{
       restarting=true;
       setTimeout(()=>process.stdout.write('update:'+slot+'\n',()=>process.exit(42)),1500);
@@ -177,7 +184,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       const digest=hash(key);
       const user=owner?pc:store.devices.find(d=>d.secret===digest);
       let b={};
-      if(route!=='/upload'&&route!=='/turbo/put'){
+      if(route!=='/near/send'&&route!=='/upload'&&route!=='/turbo/put'){
         let raw='';req.setEncoding('utf8');for await(const part of req){raw+=part;requireThat(raw.length<=12000,'Too much data',413)}
         try{b=JSON.parse(raw||'{}')}catch{requireThat(false)}
       }
@@ -210,6 +217,18 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
         streams++;
         res.once('close',()=>streams--);
       }
+      if(route==='/near/send'){
+        requireThat(owner,'PC only',403);
+        const bytes=Number(req.headers['content-length']),name=url.searchParams.get('name');
+        requireThat(Number.isSafeInteger(bytes)&&bytes>=0&&name&&Buffer.byteLength(name)<=255,'Invalid file size or name');
+        try{await near.send(url.searchParams.get('tag'),{name,bytes},req,res)}
+        catch{requireThat(false,'Declined or interrupted. Keep both apps open and try again.',409)}
+        return reply({ok:true});
+      }
+      if(route==='/near/reply'){
+        requireThat(owner,'PC only',403);
+        near.decide(b.id,b.allow);return reply({ok:true});
+      }
       if(route==='/desk'){
         requireThat(owner,'Windows desktop only',403);
         return reply(desk.control(b));
@@ -241,6 +260,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       const visible=f=>f.from===user.id||f.to.includes(user.id);
       if(route.startsWith('/turbo/'))return await quick.handle({route,url,req,res,b,user,reply,visible});
       if(route==='/state'){
+        if(owner&&live&&!loopbackTest)near.update(network(),true);
         if(owner&&ip&&!loopbackTest&&b.findPC===true&&desk.status().phase==='idle')discovery.look();
         if(!owner&&Number.isFinite(b.battery)&&b.battery>=0&&b.battery<=100)user.battery=Math.round(b.battery);
         const peers=owner?store.devices:[user];
@@ -250,7 +270,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
         const files=store.files.filter(visible).reverse().map(f=>owner?f:{
           ...f,from:related(f.from)?f.from:'previous',to:f.to.filter(related),received:f.received.filter(related)
         });
-        return reply({owner,live,version,epoch,canUpdate:owner&&!!updates,desk:owner?{...desk.status(),nearby:discovery.nearby()}:undefined,me:user.id,ip:ip||(live?networkStatus:'Local preview'),devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
+        return reply({owner,near:owner?near.view():undefined,live,version,epoch,canUpdate:owner&&!!updates,desk:owner?{...desk.status(),nearby:discovery.nearby()}:undefined,me:user.id,ip:ip||(live?networkStatus:'Local preview'),devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
           partial:quick.list(user),files,pending:owner?[...waiting.values()].filter(v=>!v.token).map(({name,id,pin})=>({name,id,pin})):[],
           layouts:store.layouts.map(({id,name,items})=>({id,name,count:items.length})),rules:store.rules.slice(-30).reverse()});
       }
@@ -349,6 +369,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
     }catch(e){if(!res.headersSent)reply({error:e.status?e.message:'Could not complete request'},e.status||500);else res.destroy()}
   }
   main=http.createServer((req,res)=>handler(req,res,false));
+  main.requestTimeout=0; // Nearby approval can precede a long, streamed upload on loopback.
   main.listen(port,'127.0.0.1');await once(main,'listening');port=main.address().port;
   if(live){
     await refreshNetwork();

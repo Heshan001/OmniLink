@@ -28,6 +28,7 @@ final class PhoneShare {
     private AlertDialog prompt;
     private int last=-1;
     private boolean sending;
+    boolean complete;
 
     PhoneShare(Main app,TextView line,ImageView image,ProgressBar bar,TextView detail,TextView cancel){
         this.app=app;this.line=line;this.image=image;this.bar=bar;this.detail=detail;this.cancel=cancel;
@@ -124,6 +125,7 @@ final class PhoneShare {
     }
     private void finish(String title,String message){
         update(()->{
+            complete=true;
             if(prompt!=null)prompt.dismiss();
             app.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             image.setVisibility(View.GONE);bar.setVisibility(View.GONE);

@@ -170,3 +170,8 @@ aside,.desktophead{display:none}.mobilebrand{display:block!important}header{marg
 @media(max-width:740px){.deskgrid{grid-template-columns:1fr}.deskhelp{flex-wrap:wrap}.deskmap{min-height:190px}}
 .releaseNotes{white-space:pre-line;overflow-wrap:anywhere;max-height:30vh;overflow:auto}
 #updateMeter{accent-color:var(--accent);margin:8px 0 18px}
+.pick.over{outline:2px solid #368dff;background:#398dff24}
+#nearby{max-height:36vh;overflow:auto;margin:12px 0}
+#nearby .option:has(:checked){outline:1px solid #438cff;outline-offset:-2px;background:#408eff1a}
+#nearby b,.approval b{overflow-wrap:anywhere}
+#nearby small{margin-left:auto;text-align:right}

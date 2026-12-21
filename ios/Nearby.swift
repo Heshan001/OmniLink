@@ -56,14 +56,14 @@ struct Destination:Identifiable {
         let client=withUnsafeMutablePointer(to:&addr){p in p.withMemoryRebound(to:sockaddr.self,capacity:1){Darwin.accept(fd,$0,&len)}}
         guard client>=0 else{return}
         let n=addr.sin_addr.s_addr.bigEndian
-        guard !offer,handshakes<4,n>>24==10 || n>>16==0xc0a8 || n>>20==0xac1,fcntl(client,F_SETFL,0)==0 else{Darwin.close(client);return}
+        guard (!offer || incoming.finished),handshakes<4,n>>24==10 || n>>16==0xc0a8 || n>>20==0xac1,fcntl(client,F_SETFL,0)==0 else{Darwin.close(client);return}
         handshakes+=1
         let pipe=PhonePipe(),pair=key
         DispatchQueue.global().async {
             let result=try? pipe.incoming(fd:client,key:pair)
             DispatchQueue.main.async {
                 self.handshakes-=1
-                guard let result,!self.offer,self.listener != nil else{pipe.finish();return}
+                guard let result,(!self.offer || self.incoming.finished),self.listener != nil else{pipe.finish();return}
                 self.incoming.receive("",accepted:(pipe,result.0,result.1))
                 self.offer=true
             }

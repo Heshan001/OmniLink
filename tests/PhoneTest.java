@@ -7,7 +7,23 @@ import java.nio.file.*;
 public class PhoneTest {
     public static void main(String[] args)throws Exception{
         try(PhonePipe pipe=new PhonePipe()){
-            if(args[0].equals("send")){
+            if(args[0].equals("push")){
+                File f=new File("input");
+                try(InputStream in=new FileInputStream(f)){
+                    pipe.nearbySend(InetAddress.getByName(args[1]),Integer.parseInt(args[2]),args[3],"Sky-Fox-ABC123",
+                        new PhonePipe.FileInfo("සිංහල 🌍.bin",f.length()),in,(n,total)->{});
+                }
+            }else if(args[0].equals("listen")){
+                var pair=PhonePipe.keys();
+                try(var server=new java.net.ServerSocket(0)){
+                    Files.writeString(Path.of("ready"),server.getLocalPort()+" "+PhonePipe.tag(PhonePipe.publicBytes(pair)));
+                    var file=pipe.incoming(server.accept(),pair);
+                    try(OutputStream out=new FileOutputStream("output")){
+                        pipe.receive(file,out,(n,total)->{});
+                    }
+                    pipe.saved();
+                }
+            }else if(args[0].equals("send")){
                 File f=new File("input");
                 try(InputStream in=new FileInputStream(f)){
                     pipe.send(InetAddress.getByName(args[1]),new PhonePipe.FileInfo("සිංහල 🌍.bin",f.length()),in,

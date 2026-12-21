@@ -233,6 +233,9 @@ public class Main extends Activity {
         super.onStop();
     }
     void incomingFile(PhonePipe pipe,PhonePipe.FileInfo file){
+        if(receiving!=null&&incomingShare.complete){
+            receiving.setOnDismissListener(null);receiving.dismiss();incomingShare.close();receiving=null;
+        }
         if(isFinishing()||isDestroyed()||direct!=null||receiving!=null||picking!=null){pipe.close();return;}
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24),dp(20),dp(24),dp(20));

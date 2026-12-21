@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+repo="$PWD"
 stage="$(mktemp -d)"
 javac -encoding UTF-8 -d "$stage" android/app/src/main/java/app/omnilink/local/PhonePipe.java tests/PhoneTest.java
 xcrun swiftc -swift-version 5 ios/PhonePipe.swift tests/PhoneTest.swift -o "$stage/apple"
@@ -29,3 +30,24 @@ check apple android 1048583
 check android apple 1048583
 check android android 0
 check apple apple 262144
+windows(){ node "$repo/tests/nearby.mjs" "$@"; }
+for sender in windows android apple; do
+  for receiver in windows android apple; do
+    echo "Nearby $sender to $receiver"
+    mkdir "near-$sender-$receiver"
+    cd "near-$sender-$receiver"
+    ln -s ../apple apple
+    export CLASSPATH=..
+    head -c 1048583 /dev/urandom > input
+    "$receiver" listen "$ip" &
+    pid=$!
+    for i in {1..150}; do
+      [ -s ready ] && break
+      sleep 0.1
+    done
+    "$sender" push "$ip" $(cat ready)
+    wait "$pid"
+    cmp input output
+    cd ..
+  done
+done

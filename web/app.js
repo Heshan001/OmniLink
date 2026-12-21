@@ -116,13 +116,77 @@ function devices(){
 function list(vault=false,n=Infinity){
  const rows=state.files.filter(f=>f.vault===vault).slice(0,n);
  if(!rows.length)return `<button class="dropzone" data-a="${vault?'protect':'send'}">${tile(vault?'lock':'drop',vault?'violet':'blue',25)}<b>${vault?'Protect a file':'Drop files here'}</b><span>${vault?'Encrypt before sending':'or click to browse'}</span></button>`;
- return rows.map(f=>`<button class="file" data-a="file:${f.id}">${tile(f.vault?'lock':'file',f.vault?'violet':'blue',19)}<div><b>${t(f.name)}</b><small>${fmt(f.bytes)} · ${f.from===state.me?'To '+f.to.map(name).join(', '):'From '+name(f.from)}</small></div><small>${time(f.at)}</small>${I('right',15)}</button>`).join('');
+ return rows.map(f=>`<button class="file" data-a="file:${f.id}">${tile(f.vault?'lock':'file',f.vault?'violet':'blue',19)}<div><b>${t(f.name)}</b><small>${fmt(f.bytes)} · ${f.sender?'From '+t(f.sender):f.from===state.me?'To '+f.to.map(name).join(', '):'From '+name(f.from)}</small></div><small>${time(f.at)}</small>${I('right',15)}</button>`).join('');
 }
+let launchChecked=false,availableUpdate;
+function showAvailable(){
+ if(!availableUpdate||modal.open||uploading||updating||document.hidden||state?.near?.requests?.length)return;
+ const info=availableUpdate;availableUpdate=null;
+ sheet('OmniLink '+t(info.version)+' available','<p>Windows · '+fmt(info.size)+'</p><p>Restart OmniLink to install the update. Finish active transfers first.</p>'+
+    btn('installUpdate:'+info.version,'Download and restart','refresh','primary wide')+btn('close','Later','','soft wide'));
+}
+function nearbyPanel(){
+ if(!state.owner)return '';
+ return '<section class="glass panel">'+h('Nearby devices',btn('send','Send nearby','send','text'))+
+  '<p>Your name · <b>'+t(state.near?.alias)+'</b></p><div id="around"></div><small id="recentNearby"></small></section>';
+}
+function renderNearby(){
+ const model=state.near;
+ if(!model)return;
+ const peers=model.peers;
+ const idle='<p>Looking for devices… Open OmniLink on the same private Wi-Fi or Ethernet network.</p>';
+ const rows=peers.map(d=>'<div class="devicebar">'+tile(d.kind==='Windows'?'display':'phone','teal')+'<div><b>'+t(d.name)+'</b><small>'+t(d.kind)+' · '+t(d.ip)+'</small></div>'+btn('near:'+d.tag,'Send','send','soft')+'</div>').join('');
+ if($('#around'))$('#around').innerHTML=rows||idle;
+ if($('#recentNearby'))$('#recentNearby').textContent=model.history[0]||'';
+ const list=$('#nearby');
+ if(list){
+  const picks=new Set([...list.querySelectorAll(':checked')].map(el=>el.value));
+  if(list.dataset.ids!==JSON.stringify(peers)){
+   list.dataset.ids=JSON.stringify(peers);
+   list.innerHTML=peers.map(d=>'<label class="option"><input type="checkbox" name="peer" value="'+d.tag+'" '+(picks.has(d.tag)||list.dataset.preset===d.tag?'checked':'')+'>'+I(d.kind==='Windows'?'display':'phone')+'<b>'+t(d.name)+'</b><small>'+t(d.kind)+' · '+t(d.ip)+'</small></label>').join('')||idle;
+   delete list.dataset.preset;
+  }
+ }
+ for(const job of model.sending){
+  const line=document.getElementById('progress-'+job.tag);
+  if(line)line.textContent=job.done===null?'Waiting for approval':fmt(job.done)+' / '+fmt(job.total);
+ }
+}
+async function sendNearby(tags){
+ const peers=state.near.peers.filter(d=>tags.includes(d.tag));
+ if(!files.length||!peers.length)throw Error('Choose files and at least one nearby device.');
+ uploading=true;abortTransfer=new AbortController();
+ const signal=abortTransfer.signal,items=files;
+ sheet('Sending nearby',peers.map(d=>'<div class="devicebar">'+tile('send')+'<div><b>'+t(d.name)+'</b><small id="progress-'+d.tag+'">Waiting for approval</small></div></div>').join('')+btn('stopTransfer','Stop transfer','','soft wide'));
+ modal.querySelector('.round').disabled=true;
+ try{
+  await Promise.all(peers.map(async d=>{
+   const line=document.getElementById('progress-'+d.tag);
+   let completed=0;
+   try{
+    for(const f of items){
+     line.textContent='Waiting for approval · '+f.name;
+     const answer=await fetch('/near/send?'+new URLSearchParams({name:f.name,tag:d.tag}),{method:'POST',headers:{'X-Omni':'1',Authorization:'Bearer '+token},body:f,signal});
+     if(!answer.ok)throw Error('Declined or interrupted');
+     completed++;
+    }
+    line.textContent='Saved · '+completed+' of '+items.length;
+   }catch{line.textContent=(signal.aborted?'Stopped':'Declined or interrupted')+' · '+completed+' of '+items.length+' saved'}
+   line.removeAttribute('id');
+  }));
+ }finally{
+  uploading=false;abortTransfer=null;files=[];
+  modal.querySelector('.round').disabled=false;
+  $('[data-a=stopTransfer]').outerHTML=btn('close','Done','','primary wide');
+  refresh(true);
+ }
+}
+
 function home(){
  const pc=state.devices[0],cnt=others().filter(d=>d.online).length;
  return `<section class="hero glass"><img class="devices" src="/art.svg" alt="">
  <div class="copy"><span class="badge"><i></i>${state.live?state.owner?(!state.desk?.available?'Waiting for network':cnt?'Connected':'Ready to connect'):'Connected':'Local preview'}</span>
- <h2>${t(pretty(pc.name))}</h2><p data-host="${t(pc.name)}">${I('display',16)} Windows <span>·</span>${I('wifi',16)} ${state.live?t(state.ip):'Local network'}</p>
+ <h2>${t(state.near?.alias||pretty(pc.name))}</h2><p data-host="${t(pc.name)}">${I('display',16)} Windows <span>·</span>${I('wifi',16)} ${state.live?t(state.ip):'Local network'}</p>
  <div class="heroactions">${btn('send','Send files','send','primary')}${btn('go:remote','Remote','remote','clear')}</div></div></section>
  ${h('Quick actions')}<div class="shortcuts">${quick('link','Open link','link','blue')+quick('capture','Save positions','work','violet')+quick('hide','Hide windows','eye','teal')+quick('lock','Lock PC','lock','orange')}</div>
  <div class="columns"><section class="glass panel">${h('Recent transfers',btn('go:transfer','View all','right','text end'))}${list(false,3)}</section>
@@ -139,7 +203,7 @@ function render(){
  switch(page){
  case 'home':body.innerHTML=home();break;
  case 'desk':body.innerHTML=renderDesk(state,btn,t);break;
- case 'transfer':body.innerHTML=banner()+partials()+panel(h('Files')+list())+panel(h('Paired devices')+devices());break;
+ case 'transfer':body.innerHTML=banner()+nearbyPanel()+partials()+panel(h('Files')+list())+panel(h('Paired devices')+devices());break;
  case 'vault':body.innerHTML=banner()+panel(h('Protected files')+list(true));break;
  case 'work':body.innerHTML=banner()+panel(h('Saved layouts')+(state.layouts.map(l=>row('work',t(l.name),l.count+' windows',btn('restore:'+l.id,'Restore')+del('layouts',l.id))).join('')||'<p>Open the windows you need, arrange them, then choose Save layout.</p>'));break;
  case 'auto':body.innerHTML=banner()+panel(h('Rules')+(state.rules.map(r=>row('auto',labels[r.cmd],r.result||(r.trigger?'When '+t(r.trigger)+' becomes active':new Date(r.when).toLocaleString()),del('rules',r.id))).join('')||'<p>No rules scheduled.</p>'));break;
@@ -251,8 +315,16 @@ async function refresh(force=false){
   if(overlay&&window.OmniAndroid?.bubble)overlay.lastChild.textContent=window.OmniAndroid.floating()?'Hide floating button':'Enable floating button';
   if($('#targetApp'))$('#targetApp').textContent='Typing in '+(state.win.app||state.devices[0].name);
   if($('#keys')&&prev!==state.win.app)$('#keys').innerHTML=keys();
+  if(!launchChecked&&state.canUpdate){
+   launchChecked=true;
+   api('update',{op:'check'}).then(info=>{if(info.phase==='available'){availableUpdate=info;showAvailable()}}).catch(()=>{});
+  }
+  showAvailable();
+  renderNearby();
   const request=state.pending[0];
   $('#alert').innerHTML=request?`<div class="approval glass"><div><b>${t(request.name)} · ${request.pin}</b><p>Match the code. Allow file access and PC controls only for your own device.</p></div>${btn('deny:'+request.id,'Deny')+btn('approve:'+request.id,'Allow','','primary')}</div>`:'';
+  const offer=state.near?.requests[0];
+  if(offer)$('#alert').innerHTML='<div class="approval glass"><div><b>'+t(offer.sender)+' wants to send '+t(offer.name)+'</b><p>'+fmt(offer.bytes)+' · Accept only expected files. Save in Transfers.</p></div>'+btn('rejectFile:'+offer.id,'Decline')+btn('acceptFile:'+offer.id,'Accept','','primary')+'</div>';
   if(request&&modal.open&&$('#qr'))modal.close();
  }catch(e){if(e.status===401){sessionStorage.removeItem('key');token=null;landing('Pair this device again from your PC.')}else if(!offline){offline=true;notice('Host unavailable. Reconnecting…')}}finally{waiting=false}
 }
@@ -309,7 +381,16 @@ window.omniTransfer=p=>{
  if(p.event==='error'&&!uploading){error(Error(p.message));return}
  ended(p.message,p.event==='error');
 };
-function chooseFiles(vault=false,preset='',dropped=[],compat=false){
+function chooseFiles(vault=false,preset='',dropped=[],compat=false,legacy=false){
+ if(state.owner&&!vault&&!legacy&&!preset?.startsWith('paired-')){
+  useNative=false;files=[...dropped];
+  sheet('Send nearby','<label class="pick">'+I('drop',26)+'<span id="selection">Drop files here or click to browse</span><input type="file" id="upload" multiple></label>'+
+   '<p>You appear as <b>'+t(state.near.alias)+'</b>. Choose one or more devices. Each recipient approves the file.</p><div id="nearby" data-preset="'+t(preset)+'"></div>'+
+   btn('sendNear','Send files','send','primary wide')+btn('librarySend','PC library & paired transfers','','text wide'));
+  if(files.length)selected(files);
+  $('#upload').onchange=()=>selected([...$('#upload').files]);renderNearby();return;
+ }
+ preset=preset?.replace(/^paired-/,'')||'';
  useNative=!vault&&!compat&&!dropped.length&&mobileTransfer;
  files=Array.from(dropped);
  const targets=others();
@@ -455,9 +536,13 @@ async function softwareUpdate(version){
 }
 async function act(code){
  const [a,x,y]=code.split(':');
+ if(a==='acceptFile'||a==='rejectFile'){await api('near/reply',{id:x,allow:a==='acceptFile'});return refresh(true)}
+ if(a==='near')return chooseFiles(false,x);
+ if(a==='librarySend')return chooseFiles(false,'',files,false,true);
+ if(a==='sendNear')return sendNearby([...document.querySelectorAll('[name=peer]:checked')].map(el=>el.value));
  if(a==='updates'||a==='installUpdate')return softwareUpdate(a==='installUpdate'?x:null);
  if(a==='desk'&&state.owner){const update=await deskAction(x,y,api);if(update)state.desk=update;render();return}
- if(a==='go'){if(x==='desk'&&!state.owner)return;page=x;frame();window.scrollTo(0,0);return}
+ if(a==='go'){if(x==='desk'&&!state.owner)return;page=x;frame();renderNearby();window.scrollTo(0,0);return}
  if(a==='close'){modal.close();return}
  if(a==='theme'){applyTheme(!document.body.classList.contains('night'));frame();return}
  if(a==='pair'){
@@ -477,7 +562,7 @@ async function act(code){
  }
  if(a==='discard')return confirmAction('Discard saved blocks?','This removes progress from the PC and the next upload starts from zero.','dropPartial:'+x);
  if(a==='dropPartial'){await api('turbo/discard',{id:x});modal.close();await refresh(true);return}
- if(a==='send'||a==='protect')return chooseFiles(a==='protect',x);
+ if(a==='send'||a==='protect')return chooseFiles(a==='protect',x?'paired-'+x:'');
  if(['upload','encrypt'].includes(a))return sendFiles(a==='encrypt');
  if(a==='typing'||a==='padmode'){showTyping=a==='typing';render();return}
  if(a==='compose')return sheet('Type on PC',`<p>Focus a text field on your PC first. Use your phone keyboard for Sinhala or other languages.</p><input id="compose" maxlength="1024" placeholder="Type or paste a line" autocomplete="off">${btn('sendText','Send text','send','primary wide')}`);
@@ -497,7 +582,7 @@ async function act(code){
  if(a==='default'){localStorage.target=x;modal.close();notice('Drop destination saved');return}
  if(a==='file'){
   const f=state.files.find(v=>v.id===x);
-  sheet(f.vault?'Encrypted file':'File details',`<h3>${t(f.name)}</h3><p>${fmt(f.bytes)} · ${name(f.from)} → ${f.to.map(name).join(', ')}</p>
+  sheet(f.vault?'Encrypted file':'File details',`<h3>${t(f.name)}</h3><p>${fmt(f.bytes)} · ${f.sender?t(f.sender):name(f.from)} → ${f.to.map(name).join(', ')}</p>
   <p>${f.to.map(d=>name(d)+' · '+(f.received.includes(d)?'Fetched':state.devices.find(v=>v.id===d)?.online?'Available':'Queued')).join('<br>')}</p>
   ${f.vault?'<label>Passphrase<input type="password" id="pass"></label>':''}
   ${btn('download:'+x,f.vault?'Decrypt & save':'Save a copy','down','primary wide')}
@@ -562,13 +647,20 @@ document.addEventListener('change',e=>{if(e.target.id==='command')$('#layoutOpti
  }});
 modal.oncancel=e=>{if(uploading||updating)e.preventDefault()};
 modal.onclick=e=>{if(e.target===modal&&!uploading&&!updating&&e.target.getBoundingClientRect().top>e.clientY)modal.close()};
-document.ondragover=e=>{e.preventDefault();if(state&&!modal.open)document.body.classList.add('drag')};
+document.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';if(state&&!modal.open)document.body.classList.add('drag');else if($('#upload'))$('.pick').classList.add('over')};
 document.ondragleave=e=>{if(!e.relatedTarget)document.body.classList.remove('drag')};
-document.ondrop=e=>{e.preventDefault();document.body.classList.remove('drag');if(state&&!modal.open)chooseFiles(page==='vault','',e.dataTransfer.files)};
+document.ondrop=e=>{
+ e.preventDefault();document.body.classList.remove('drag');$('.pick')?.classList.remove('over');
+ const dropped=Array.from(e.dataTransfer.files);
+ if(!state||uploading||!dropped.length)return;
+ if(modal.open&&$('#upload')){selected([...files,...dropped]);$('.err').textContent='';return}
+ if(!modal.open)chooseFiles(page==='vault','',dropped);
+};
 window.omniPage=p=>{if(state&&Object.hasOwn(pages,p))act('go:'+p).catch(error)};
 window.omniBattery=b=>{battery=b};
 navigator.getBattery?.().then(b=>{const update=()=>battery=b.level*100;update();b.onlevelchange=update}).catch(()=>{});
 connect().catch(e=>landing(e.message));
+setInterval(()=>{if(state?.owner&&(!document.hidden&&($('#nearby')||uploading)||document.hidden))refresh()},1300);
 // Only poll quickly during the two-minute pairing window.
 setInterval(()=>{if(state?.owner&&modal.open&&$('#qr')&&Number($('#qr').dataset.expires)>Date.now())refresh()},280);
 setInterval(()=>{if(!document.hidden&&state&&page!=='desk')refresh()},2300);
