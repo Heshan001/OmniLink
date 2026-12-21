@@ -149,8 +149,11 @@ final class PhonePipe implements Closeable {
         return hex.toString();
     }
     private void exchange(Socket peer,java.security.KeyPair pair,String expected)throws Exception{
-        peer.setSoTimeout(8000);
-        peer.getOutputStream().write(publicBytes(pair));
+        exchange(peer,pair,expected,false);
+    }
+    private void exchange(Socket peer,java.security.KeyPair pair,String expected,boolean discovery)throws Exception{
+        peer.setSoTimeout(discovery?2500:8000);
+        if(!discovery)peer.getOutputStream().write(publicBytes(pair));
         byte[] other=new byte[65];new DataInputStream(peer.getInputStream()).readFully(other);
         if(other[0]!=4||expected!=null&&!expected.equals(tag(other)))throw new IOException();
         byte[] der=pair.getPublic().getEncoded();
@@ -158,7 +161,17 @@ final class PhonePipe implements Closeable {
         var remote=java.security.KeyFactory.getInstance("EC").generatePublic(new java.security.spec.X509EncodedKeySpec(der));
         KeyAgreement agree=KeyAgreement.getInstance("ECDH");
         agree.init(pair.getPrivate());agree.doPhase(remote,true);
+        if(discovery)peer.getOutputStream().write(publicBytes(pair));
         handshake(peer,agree.generateSecret(),expected!=null);
+    }
+    String[] nearbyDirectory(InetAddress host,int port,String fingerprint,boolean seed)throws Exception{
+        if(!host.isSiteLocalAddress()||port<1024)throw new IOException();
+        Socket peer=track(new Socket());peer.connect(new InetSocketAddress(host,port),2500);
+        exchange(peer,keys(),fingerprint,true);
+        peer.setSoTimeout(2500);
+        byte[] q=(seed?"?nearby":"?self").getBytes(StandardCharsets.US_ASCII);
+        write(q,q.length);
+        return new String(read(1024),StandardCharsets.US_ASCII).split("\\n");
     }
     void nearbySend(InetAddress host,int port,String fingerprint,String alias,FileInfo file,InputStream stream,Progress progress)throws Exception{
         if(!host.isSiteLocalAddress()||port<1024)throw new IOException();

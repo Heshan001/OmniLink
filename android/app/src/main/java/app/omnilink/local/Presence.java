@@ -22,7 +22,7 @@ final class Presence implements Runnable {
     private final Map<InetAddress,Long> asked=new HashMap<>();
     private final Map<InetAddress,Long> seen=new HashMap<>();
     private final Set<InetAddress> windows=new HashSet<>();
-    private int local,mask;
+    private volatile int local,mask;
     private InetAddress broadcast;
     private DatagramSocket socket;
     Presence(Main app,Nearby owner,String own,int port){
@@ -48,7 +48,7 @@ final class Presence implements Runnable {
             }
         }
     }
-    private boolean allowed(InetAddress address){
+    boolean allowed(InetAddress address){
         if(!(address instanceof Inet4Address)||!address.isSiteLocalAddress()||mask==0)return false;
         int v=number(address);
         return (local&mask)==(v&mask)&&local!=v&&(v|mask)!=-1&&(v&~mask)!=0;

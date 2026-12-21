@@ -42,6 +42,49 @@ final class Nearby {
     private String own;
     private Presence radio;
     private final Map<String,Long> recent=new HashMap<>();
+    private final Map<InetAddress,PhonePipe> queries=new HashMap<>();
+    private final Map<InetAddress,Long> lookup=new HashMap<>();
+    private final Set<String> verified=new HashSet<>();
+    private void resetQueries(){
+        for(var pipe:queries.values())pipe.close();
+        queries.clear();lookup.clear();verified.clear();
+    }
+    private void findMissingPCs(){
+        long now=SystemClock.elapsedRealtime();
+        lookup.values().removeIf(t->now-t>=6000);
+        verified.retainAll(peers.keySet());
+        for(var p:peers.values())if(p.kind.equals("Windows")&&!verified.contains(p.id))lookupPC(p.ip,p.port,p.tag,true);
+    }
+    private void lookupPC(InetAddress ip,int port,String tag,boolean seed){
+        if(!active||radio==null||!radio.allowed(ip)||port<1024||port>65535||queries.size()>=8||queries.containsKey(ip)
+                ||lookup.size()>=64||lookup.containsKey(ip))return;
+        if(!seed)for(var p:peers.values())if(ip.equals(p.ip)&&recent.containsKey(p.id)&&!verified.contains(p.id))return;
+        var pipe=new PhonePipe();
+        lookup.put(ip,SystemClock.elapsedRealtime());queries.put(ip,pipe);
+        ui.postDelayed(pipe::close,4000);
+        new Thread(()->{
+            String[] result=null;
+            try(pipe){result=pipe.nearbyDirectory(ip,port,tag,seed);}catch(Exception ignored){}
+            String[] rows=result;
+            ui.post(()->{
+                if(!queries.remove(ip,pipe)||!active||!radio.allowed(ip)||rows==null||rows.length==0
+                        ||!rows[0].matches("[A-Za-z0-9-]{1,26}-W-"+tag))return;
+                if(!seed){
+                    verified.add(rows[0]);recent.put(rows[0],SystemClock.elapsedRealtime());
+                    remember(new Peer(rows[0],ip,port));radio.query(ip);return;
+                }
+                for(int i=1;i<rows.length&&i<=12;i++)try{
+                    String[] f=rows[i].split(" ");
+                    if(f.length!=3||!f[0].matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")||!f[2].matches("[0-9a-f]{32}"))continue;
+                    String[] parts=f[0].split("\\.");
+                    byte[] address=new byte[4];
+                    for(int n=0;n<4;n++){int v=Integer.parseInt(parts[n]);if(v>255)throw new IOException();address[n]=(byte)v;}
+                    InetAddress other=InetAddress.getByAddress(address);
+                    if(!ip.equals(other))lookupPC(other,Integer.parseInt(f[1]),f[2],false);
+                }catch(Exception ignored){}
+            });
+        },"NearbyLookup").start();
+    }
     org.json.JSONArray list(){
         var peersJson=new org.json.JSONArray();
         for(Peer peer:peers.values())try{
@@ -54,7 +97,7 @@ final class Nearby {
         for(var s:found.values())if(!queue.contains(s))queue.add(s);
         resolve();
     }
-    void networkChanged(){ui.post(()->{if(active){peers.clear();recent.clear();changed();rescan();}});}
+    void networkChanged(){ui.post(()->{if(active){resetQueries();peers.clear();recent.clear();changed();rescan();}});}
     void expire(long now){
         ui.post(()->{
             if(!active)return;
@@ -62,6 +105,7 @@ final class Nearby {
                 if(now-e.getValue()<16000)return false;
                 peers.remove(e.getKey());return true;
             }))changed();
+            findMissingPCs();
         });
     }
     void signal(Peer p,boolean gone){
@@ -71,7 +115,7 @@ final class Nearby {
                 Peer old=peers.get(p.id);
                 if(old!=null&&old.ip.equals(p.ip)&&old.port==p.port){peers.remove(p.id);recent.remove(p.id);changed();}
             }else if(peers.size()<128||peers.containsKey(p.id)){
-                recent.put(p.id,SystemClock.elapsedRealtime());remember(p);
+                verified.remove(p.id);recent.put(p.id,SystemClock.elapsedRealtime());remember(p);
             }
         });
     }
@@ -80,6 +124,7 @@ final class Nearby {
         if(old!=null&&old.ip.equals(peer.ip)&&old.port==peer.port)return;
         peers.values().removeIf(p->p.ip.equals(peer.ip)&&p.name.equals(peer.name));
         peers.put(peer.id,peer);changed();
+        if(peer.kind.equals("Windows")&&!verified.contains(peer.id))lookupPC(peer.ip,peer.port,peer.tag,true);
     }
     private Runnable refresh;
     private volatile boolean active;
@@ -113,7 +158,7 @@ final class Nearby {
         },"NearbyListener").start();
     }
     void stop(){
-        active=false;if(radio!=null)radio.stop();
+        active=false;resetQueries();if(radio!=null)radio.stop();
         try{if(server!=null)server.close();}catch(Exception ignored){}
         try{if(registration!=null)nsd.unregisterService(registration);}catch(Exception ignored){}
         try{if(discovery!=null)nsd.stopServiceDiscovery(discovery);}catch(Exception ignored){}
@@ -169,7 +214,7 @@ final class Nearby {
                         if(active&&found.get(s.getServiceName())==next&&s.getPort()>=1024){
                             List<InetAddress> ips=Build.VERSION.SDK_INT>=34?s.getHostAddresses():Collections.singletonList(s.getHost());
                             for(var ip:ips)if(ip instanceof Inet4Address&&ip.isSiteLocalAddress()){
-                                radio.query(ip);
+                                verified.remove(s.getServiceName());radio.query(ip);
                                 if(!recent.containsKey(s.getServiceName()))remember(new Peer(s.getServiceName(),ip,s.getPort()));
                                 break;
                             }

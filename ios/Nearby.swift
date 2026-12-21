@@ -120,6 +120,7 @@ struct Destination:Identifiable {
             lastSeen.removeValue(forKey:id);return
         }
         if fields[1]=="Q"{ping(ip,"A")}
+        verified[id]=nil
         remember(Destination(id:id,ip:ip,port:port),direct:true)
     }
     private func valid(_ name:String)->Bool{
@@ -132,6 +133,50 @@ struct Destination:Identifiable {
         if devices.contains(where:{$0.id==peer.id && $0.ip==peer.ip && $0.port==peer.port}){return}
         devices.removeAll{$0.id==peer.id || ($0.name==peer.name && $0.ip==peer.ip)}
         devices.append(peer)
+        if peer.kind=="Windows" && verified[peer.id]==nil{lookupPC(peer.ip,peer.port,peer.tag,seed:true)}
+    }
+    // Only query PCs discovered on this Wi-Fi. Check each new PC directly, one hop deep.
+    private var verified=[String:TimeInterval]()
+    private var queries=[String:PhonePipe]()
+    private var lastLookup=[String:TimeInterval]()
+    private func resetQueries(){
+        for pipe in queries.values{pipe.cancel()}
+        queries.removeAll();lastLookup.removeAll();verified.removeAll()
+    }
+    private func lookupPC(_ ip:String,_ port:UInt16,_ tag:String,seed:Bool){
+        guard listener != nil,allowed(ip),port>=1024,queries[ip]==nil,queries.count<8,
+              lastLookup.count<64,now-(lastLookup[ip] ?? -60)>6 else{return}
+        if !seed && devices.contains(where:{$0.ip==ip && lastSeen[$0.id] != nil && verified[$0.id]==nil}){return}
+        let pipe=PhonePipe()
+        queries[ip]=pipe;lastLookup[ip]=now
+        DispatchQueue.global(qos:.utility).asyncAfter(deadline:.now()+4){[weak pipe] in pipe?.cancel()}
+        DispatchQueue.global(qos:.utility).async{
+            let rows=try? pipe.nearbyDirectory(ip:ip,port:port,tag:tag,includePeers:seed)
+            DispatchQueue.main.async{[weak self] in
+                guard let self,self.queries[ip]===pipe else{return}
+                self.queries[ip]=nil
+                guard self.allowed(ip),let rows,let id=rows.first,self.valid(id),id.hasSuffix("-W-"+tag) else{return}
+                if !seed{
+                    self.verified[id]=self.now
+                    self.remember(Destination(id:id,ip:ip,port:port),direct:true)
+                    self.ping(ip)
+                    return
+                }
+                for row in rows.dropFirst().prefix(12){
+                    let f=row.components(separatedBy:" ")
+                    guard f.count==3,f[0] != ip,let p=UInt16(f[1]),
+                          f[2].range(of:"^[0-9a-f]{32}$",options:.regularExpression) != nil else{continue}
+                    self.lookupPC(f[0],p,f[2],seed:false)
+                }
+            }
+        }
+    }
+    private func findMissingPCs(){
+        lastLookup=lastLookup.filter{now-$0.value<6}
+        verified=verified.filter{now-$0.value<16}
+        for d in devices where d.kind=="Windows" && verified[d.id]==nil{
+            lookupPC(d.ip,d.port,d.tag,seed:true)
+        }
     }
     private func publish(){
         service?.stop()
@@ -155,18 +200,19 @@ struct Destination:Identifiable {
         let previous=local
         network()
         if previous != local{
-            devices=[];lastSeen.removeAll();advertised=false
+            resetQueries();devices=[];lastSeen.removeAll();advertised=false
         }
         startBeacon()
         if !advertised && now-lastBrowse>4{publish()}
         if now-lastBrowse>2{browse()}
+        findMissingPCs()
         for peer in devices{ping(peer.ip)}
     }
     private func tick(){
         let previous=local
         network()
         if previous != local{
-            devices=[];lastSeen.removeAll();advertised=false;rescan();return
+            resetQueries();devices=[];lastSeen.removeAll();advertised=false;rescan();return
         }
         lastAsked=lastAsked.filter{now-$0.value<3}
         startBeacon()
@@ -174,6 +220,7 @@ struct Destination:Identifiable {
         if now-lastBrowse>32 || (devices.isEmpty && now-lastBrowse>10){browse()}
         let expired=Set(lastSeen.filter{now-$0.value>16}.keys)
         if !expired.isEmpty{devices.removeAll{expired.contains($0.id)};for id in expired{lastSeen[id]=nil}}
+        findMissingPCs()
         for peer in devices{ping(peer.ip)}
     }
     func start(){
@@ -220,6 +267,7 @@ struct Destination:Identifiable {
     }
     func stop(){
         for peer in devices{ping(peer.ip,"X")}
+        resetQueries()
         pulse?.invalidate();pulse=nil;beacon?.cancel();beacon=nil
         advertised=false;lastSeen.removeAll();lastAsked.removeAll()
         listener?.cancel();listener=nil;service?.stop();service=nil;browser?.stop();browser=nil
@@ -249,6 +297,7 @@ struct Destination:Identifiable {
             guard addr.sin_family==AF_INET else{continue}
             let ip=String(cString:inet_ntoa(addr.sin_addr))
             guard allowed(ip) else{continue}
+            verified[sender.name]=nil
             ping(ip);remember(Destination(id:sender.name,ip:ip,port:port),direct:false);return
         }
     }

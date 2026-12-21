@@ -208,13 +208,31 @@ final class PhonePipe {
         try dest.synchronize()
     }
     static func tag(_ data:Data)->String {SHA256.hash(data:data).prefix(16).map{String(format:"%02x",$0)}.joined()}
-    private func exchange(_ local:P256.KeyAgreement.PrivateKey,sending:Bool,expected:String?)throws {
-        timeout(8)
-        try rawWrite(local.publicKey.x963Representation)
+    private func exchange(_ local:P256.KeyAgreement.PrivateKey,sending:Bool,expected:String?,discovery:Bool=false)throws {
+        timeout(discovery ? 3 : 8)
+        if !discovery{try rawWrite(local.publicKey.x963Representation)}
         let other=try rawRead(65)
         if let expected, Self.tag(other) != expected {throw PipeError.network}
         let secret=try local.sharedSecretFromKeyAgreement(with:P256.KeyAgreement.PublicKey(x963Representation:other))
+        if discovery{try rawWrite(local.publicKey.x963Representation)}
         try handshake(secret.withUnsafeBytes{Data($0)},sending:sending)
+    }
+    // A discovery query reads the PC key before sending any bytes. It never offers a file.
+    func nearbyDirectory(ip:String,port:UInt16,tag:String,includePeers:Bool)throws ->[String]{
+        defer{finish()}
+        var addr=try Self.address(ip,port)
+        peer=try track(socket(AF_INET,SOCK_STREAM,0))
+        timeout(3)
+        let status=withUnsafePointer(to:&addr){p in
+            p.withMemoryRebound(to:sockaddr.self,capacity:1){Darwin.connect(peer,$0,socklen_t(MemoryLayout<sockaddr_in>.size))}
+        }
+        guard status==0 else{throw PipeError.network}
+        try exchange(P256.KeyAgreement.PrivateKey(),sending:true,expected:tag,discovery:true)
+        timeout(3)
+        try write(Data((includePeers ? "?nearby" : "?self").utf8))
+        let data=try read(1024)
+        guard let text=String(data:data,encoding:.ascii) else{throw PipeError.network}
+        return text.components(separatedBy:"\n")
     }
     func nearbySend(ip:String,port:UInt16,tag:String,name:String,file:PhoneFile,source:FileHandle,progress:Progress)throws{
         var addr=try Self.address(ip,port)
