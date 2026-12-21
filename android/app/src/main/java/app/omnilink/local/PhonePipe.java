@@ -94,6 +94,9 @@ final class PhonePipe implements Closeable {
             catch(Exception bad){peer.close();if(closed)throw bad;}
         }
         server.close();
+        push(file,source,progress);
+    }
+    private void push(FileInfo file,InputStream source,Progress progress)throws Exception{
         byte[] name=file.name.getBytes(StandardCharsets.UTF_8);
         byte[] meta=ByteBuffer.allocate(8+name.length).putLong(file.bytes).put(name).array();
         write(meta,meta.length);
@@ -116,6 +119,9 @@ final class PhonePipe implements Closeable {
         for(int i=0;i<32;i++)secret[i]=(byte)Integer.parseInt(h.substring(i*2,i*2+2),16);
         Socket peer=track(new Socket());peer.connect(new InetSocketAddress(ip,port),15000);
         handshake(peer,secret,false);
+        return metadata();
+    }
+    private FileInfo metadata()throws Exception{
         byte[] meta=read(263);if(meta.length<=8)throw new IOException();
         return new FileInfo(new String(meta,8,meta.length-8,StandardCharsets.UTF_8),ByteBuffer.wrap(meta).getLong());
     }
@@ -127,6 +133,46 @@ final class PhonePipe implements Closeable {
             dest.write(part);done+=part.length;progress.update(done,file.bytes);
         }
         dest.flush();
+    }
+    static java.security.KeyPair keys()throws Exception{
+        var gen=java.security.KeyPairGenerator.getInstance("EC");
+        gen.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));return gen.generateKeyPair();
+    }
+    static byte[] publicBytes(java.security.KeyPair pair){
+        byte[] der=pair.getPublic().getEncoded();
+        return java.util.Arrays.copyOfRange(der,der.length-65,der.length);
+    }
+    static String tag(byte[] data)throws Exception{
+        byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(data);
+        StringBuilder hex=new StringBuilder();
+        for(int i=0;i<16;i++)hex.append(Integer.toHexString((digest[i]&255)+256).substring(1));
+        return hex.toString();
+    }
+    private void exchange(Socket peer,java.security.KeyPair pair,String expected)throws Exception{
+        peer.setSoTimeout(8000);
+        peer.getOutputStream().write(publicBytes(pair));
+        byte[] other=new byte[65];new DataInputStream(peer.getInputStream()).readFully(other);
+        if(other[0]!=4||expected!=null&&!expected.equals(tag(other)))throw new IOException();
+        byte[] der=pair.getPublic().getEncoded();
+        System.arraycopy(other,0,der,der.length-65,65);
+        var remote=java.security.KeyFactory.getInstance("EC").generatePublic(new java.security.spec.X509EncodedKeySpec(der));
+        KeyAgreement agree=KeyAgreement.getInstance("ECDH");
+        agree.init(pair.getPrivate());agree.doPhase(remote,true);
+        handshake(peer,agree.generateSecret(),expected!=null);
+    }
+    void nearbySend(InetAddress host,int port,String fingerprint,String alias,FileInfo file,InputStream stream,Progress progress)throws Exception{
+        if(!host.isSiteLocalAddress()||port<1024)throw new IOException();
+        Socket peer=track(new Socket());peer.connect(new InetSocketAddress(host,port),10000);
+        exchange(peer,keys(),fingerprint);
+        byte[] name=alias.getBytes(StandardCharsets.US_ASCII);write(name,name.length);
+        push(file,stream,progress);
+    }
+    String sender;
+    FileInfo incoming(Socket peer,java.security.KeyPair pair)throws Exception{
+        exchange(track(peer),pair,null);
+        sender=new String(read(26),StandardCharsets.US_ASCII);
+        if(!sender.matches("[A-Za-z0-9-]{1,26}"))throw new IOException();
+        return metadata();
     }
     void saved()throws Exception{signal(3);}
 }

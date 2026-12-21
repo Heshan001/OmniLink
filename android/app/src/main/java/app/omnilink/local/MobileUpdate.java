@@ -35,9 +35,10 @@ final class MobileUpdate {
         if(c.getResponseCode()!=200)throw new IOException();
         return c.getInputStream();
     }
-    void check(){
+    void check(){check(false);}
+    void check(boolean silent){
         if(busy||app.isFinishing()||app.isDestroyed())return;
-        busy=true;message("Checking for updates…");
+        busy=true;if(!silent)message("Checking for updates…");
         new Thread(()->{
             try(InputStream stream=open("/mobile.json")){
                 ByteArrayOutputStream payload=new ByteArrayOutputStream();
@@ -49,12 +50,12 @@ final class MobileUpdate {
                 if(!next.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}")||!hash.matches("[a-f0-9]{64}"))throw new IOException();
                 long installed=app.getPackageManager().getPackageInfo(app.getPackageName(),0).getLongVersionCode();
                 ui(()->{
-                    if(code<=installed){message("OmniLink "+version(app)+" is up to date.");return;}
+                    if(code<=installed){if(!silent)message("OmniLink "+version(app)+" is up to date.");return;}
                     new AlertDialog.Builder(app).setTitle("OmniLink "+next+" is available")
                         .setMessage("Download the APK and review the update in the Android installer?")
                         .setNegativeButton("Later",null).setPositiveButton("Download",(d,i)->download(next,hash,code)).show();
                 });
-            }catch(Exception e){ui(()->message("Could not check for updates. Check your internet connection."));}
+            }catch(Exception e){ui(()->{if(!silent)message("Could not check for updates. Check your internet connection.");});}
         },"UpdateCheck").start();
     }
     private void download(String next,String hash,int code){

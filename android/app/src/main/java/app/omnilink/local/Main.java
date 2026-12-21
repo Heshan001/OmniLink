@@ -55,7 +55,7 @@ public class Main extends Activity {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        home();receive(getIntent());
+        home();receive(getIntent());updater.check(true);
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);receive(i);}
     private void receive(Intent i){
@@ -148,6 +148,7 @@ public class Main extends Activity {
         }else home();
     }
     @Override protected void onDestroy(){
+        if(receiving!=null)receiving.dismiss();
         if(direct!=null)direct.close();
         closeDashboard();
         super.onDestroy();
@@ -218,7 +219,40 @@ public class Main extends Activity {
                     .setOrientationLocked(false).setBeepEnabled(false).setPrompt("Scan the code on the sending phone").initiateScan();break;
         }
     }
-    private void phone(Uri uri,String code){
+    private Nearby nearby;
+    android.app.AlertDialog picking;
+    private android.app.AlertDialog receiving;
+    private PhoneShare incomingShare;
+    @Override protected void onStart(){
+        super.onStart();
+        nearby=new Nearby(this);nearby.start();
+    }
+    @Override protected void onStop(){
+        if(picking!=null)picking.dismiss();
+        if(nearby!=null)nearby.stop();
+        super.onStop();
+    }
+    void incomingFile(PhonePipe pipe,PhonePipe.FileInfo file){
+        if(isFinishing()||isDestroyed()||direct!=null||receiving!=null||picking!=null){pipe.close();return;}
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24),dp(20),dp(24),dp(20));
+        TextView title=new TextView(this),detail=new TextView(this),done=new TextView(this);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);
+        box.addView(title);box.addView(bar);box.addView(detail);box.addView(done);
+        done.setText("Cancel");done.setTextColor(0xff176fea);done.setPadding(0,dp(20),0,dp(8));
+        receiving=new android.app.AlertDialog.Builder(this).setTitle("From "+pipe.sender).setView(box).create();
+        done.setOnClickListener(v->receiving.dismiss());
+        incomingShare=new PhoneShare(this,title,new ImageView(this),bar,detail,done);
+        receiving.setOnDismissListener(d->{incomingShare.close();incomingShare=null;receiving=null;});
+        receiving.show();incomingShare.accept(pipe,file);
+    }
+    void sendNearby(Uri uri,List<Nearby.Peer> targets){
+        phoneScreen(uri);direct.multi(uri,targets);
+    }
+    void phone(Uri uri,String code){
+        phoneScreen(uri);direct.begin(uri,code);
+    }
+    private void phoneScreen(Uri uri){
         card();getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         text("QuickSend",25,true);
         TextView line=text(uri!=null?"Preparing file…":"Connecting…",16,false);
@@ -228,7 +262,7 @@ public class Main extends Activity {
         TextView detail=text("Keep both apps open on the same Wi-Fi.",14,false);
         TextView cancel=action("Cancel",false,this::home);
         direct=new PhoneShare(this,line,image,bar,detail,cancel);
-        direct.begin(uri,code);
+
     }
     private void start(String initial){
         card();scanPhone=false;
@@ -408,7 +442,7 @@ public class Main extends Activity {
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
         if(code==55){
-            if(onHome&&result==RESULT_OK&&data!=null&&data.getData()!=null)phone(data.getData(),null);
+            if(onHome&&result==RESULT_OK&&data!=null&&data.getData()!=null)nearby.choose(data.getData());
             return;
         }
         if(code==41){

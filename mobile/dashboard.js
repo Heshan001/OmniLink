@@ -28,13 +28,13 @@ function historyList(short){
     const sent=x.direction==='Sent';
     const date=new Date(x.time).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
     const open=expanded===x.i;
-    return `<button data-a="file:${x.i}" class="row" aria-expanded="${open}">${tile(sent?'send':'down',sent?'':'teal')}<div><strong${open?' style="white-space:normal"':''}>${esc(x.name)}</strong><small>${x.direction} · ${size(x.bytes)} · ${date}</small>${open?'<small>'+(sent?'Saved on the receiving phone':path())+'</small>':''}</div>${icon(open?'close':'right',16)}</button>`;
+    return `<button data-a="file:${x.i}" class="row" aria-expanded="${open}">${tile(sent?'send':'down',sent?'':'teal')}<div><strong${open?' style="white-space:normal"':''}>${esc(x.name)}</strong><small>${x.direction} · ${size(x.bytes)} · ${date}</small>${open?'<small>'+(sent?'Saved on the receiving device':path())+'</small>':''}</div>${icon(open?'close':'right',16)}</button>`;
   }).join('');
 }
 function homePanel(){
   return `<section class="glass hero"><img class="art" src="art.svg" alt="">
   <span class="chip ${state.wifi?'':'off'}">${state.wifi?'Ready to share':'Wi-Fi required'}</span>
-  <h2>${state.ios?'iPhone':'Android phone'}</h2>
+  <h2>${esc(state.name)}</h2>
   <div class="sub">${icon('wifi',16)}${esc(state.ip|| (state.wifi?'Wi-Fi connected':'Join Wi-Fi'))}</div>${actions()}</section>
   ${title('Quick actions')}
   <div class="grid">${quick('remote','PC remote','remote','')}${quick('received','Received','folder','violet')}${quick('info','My phone','phone','teal')}${quick('guide','How to','grid','orange')}</div>
@@ -53,13 +53,13 @@ function activity(){
 function content(){
   switch(page){
   case 'home':return homePanel();
-  case 'transfer':return `<section class="glass panel"><h2>QuickSend</h2><p>Share one file at a time with another phone on the same Wi-Fi.</p>${actions()}</section>
+  case 'transfer':return `<section class="glass panel"><h2>QuickSend</h2><p>Choose a file, then select nearby phones and PCs. No pairing needed.</p>${actions()}</section>
     <div class="segment">${['All','Sent','Received'].map(f=>button('filter:'+f,f,null,filter===f?'selected':'')).join('')}</div>
     <section class="glass files">${title('Transfer history')}${historyList(false)}</section>
     <section class="glass panel"><h3>Where files are saved</h3><p>${path()}</p>${button('guide','Sharing guide','grid')}</section>`;
   case 'devices':return `<section class="glass">${title('This device')}${device()}</section>
-    <section class="glass panel"><h2>Nearby phones</h2><p>Tap Send file to create a private code. On the other phone, tap Receive to scan it.</p>${actions()}</section>
-    <section class="glass panel"><h2>Windows PC</h2><p>Pair a PC for remote control, Vault, Multi-Send and PC file transfers.</p>${pair()}</section>`;
+    <section class="glass panel"><h2>Nearby devices</h2><p>Open OmniLink on the same Wi-Fi. Tap Send file and select one or more names. The recipients choose whether to save.</p>${actions()}</section>
+    <section class="glass panel"><h2>Windows PC</h2><p>Pair for remote control and access to the PC workspace.</p>${pair()}</section>`;
   case 'remote':return `<section class="glass panel"><h2>Remote control</h2><p>Pair your phone with OmniLink on Windows to control your PC over Wi-Fi.</p>
     ${button('control','Connect to PC','remote','btn primary')}</section><section class="glass">${title('PC controls')}
     ${row('mouse','Touchpad','Move, click and scroll','control')}
@@ -74,8 +74,8 @@ function content(){
     ${clearing?'<div class="flex">'+button('cancel','Cancel')+button('confirm','Clear history',null,'btn primary')+'</div>':''}</section>
     <section class="glass">${row('phone','My phone','System and storage','info','teal')}${row('grid','How to share','Phones and Windows','guide')}</section>
     <section class="glass">${row('refresh','Check for updates','OmniLink Mobile · v'+esc(state.version),'updates')}</section>`;
-  case 'guide':return `<section class="glass"><details open><summary>Send to another phone</summary><p>Connect both phones to the same private Wi-Fi. Tap Send file, select a local file and keep the code private. Scan it within two minutes. Keep both apps open until the transfer finishes.</p></details>
-    <details><summary>Receive a file</summary><p>Tap Receive and scan the sender’s code. Check the name and size before saving. Find the file in ${path()}.</p></details>
+  case 'guide':return `<section class="glass"><details open><summary>Send to nearby devices</summary><p>Open OmniLink on the same private Wi-Fi. Tap Send file, choose a file and select one or more devices. Check the names before you send. Keep the apps open. For older phones use Phone QR.</p></details>
+    <details><summary>Receive a file</summary><p>Approve the incoming request. For a phone QR code, tap Receive and scan it. Check the name and size before saving. Find the file in ${path()}.</p></details>
     <details><summary>Pair a Windows PC</summary><p>Open Pair device on Windows. On your phone choose Pair PC and scan the computer’s QR code. Check the matching digits before approving.</p></details>
     <details><summary>Connection trouble</summary><p>Use the same Wi-Fi, allow camera and local network access, and try a new code. Guest networks may isolate devices.</p></details></section>${actions()}`;
   }

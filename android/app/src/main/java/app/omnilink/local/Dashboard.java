@@ -59,7 +59,7 @@ final class Dashboard extends WebView {
         try{
             String ip=address();
             StatFs disk=new StatFs(Environment.getExternalStorageDirectory().getAbsolutePath());
-            JSONObject data=new JSONObject().put("version",MobileUpdate.version(owner)).put("ios",false).put("name",Build.MODEL).put("os","Android "+Build.VERSION.RELEASE)
+            JSONObject data=new JSONObject().put("version",MobileUpdate.version(owner)).put("ios",false).put("name",Nearby.alias(owner)).put("os","Android "+Build.VERSION.RELEASE)
                 .put("wifi",!ip.isEmpty()).put("ip",ip).put("total",disk.getTotalBytes()).put("free",disk.getAvailableBytes())
                 .put("battery",owner.getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
                 .put("remember",prefs.getBoolean("remember",true)).put("dark",prefs.getBoolean("dark",false))

@@ -21,7 +21,8 @@ final class PhoneShare {
     private final TextView line,detail,cancel;
     private final ProgressBar bar;
     private final ImageView image;
-    private final PhonePipe pipe=new PhonePipe();
+    private PhonePipe pipe=new PhonePipe();
+    private final java.util.List<PhonePipe> channels=new java.util.ArrayList<>();
     private final CountDownLatch consent=new CountDownLatch(1);
     private volatile boolean closed,approved;
     private AlertDialog prompt;
@@ -32,7 +33,7 @@ final class PhoneShare {
         this.app=app;this.line=line;this.image=image;this.bar=bar;this.detail=detail;this.cancel=cancel;
     }
     void close(){
-        closed=true;consent.countDown();pipe.close();
+        closed=true;for(var c:channels)c.close();consent.countDown();pipe.close();
         if(prompt!=null)prompt.dismiss();
     }
     private void update(Runnable job){
@@ -85,13 +86,15 @@ final class PhoneShare {
         }
     }
     private void receive(String code)throws Exception{
-        var file=pipe.connect(code);
+        receive(pipe.connect(code));
+    }
+    private void receive(PhonePipe.FileInfo file)throws Exception{
         if(file.bytes>Environment.getExternalStorageDirectory().getUsableSpace()){
             finish("Not enough space","Free up storage and try again.");return;
         }
         update(()->{
             prompt=new AlertDialog.Builder(app).setTitle("Save to Downloads?")
-                .setMessage(file.name+"\n"+Formatter.formatFileSize(app,file.bytes)+"\n\nOnly accept files you recognize.")
+                .setMessage((pipe.sender==null?"":"From "+pipe.sender+"\n")+file.name+"\n"+Formatter.formatFileSize(app,file.bytes)+"\n\nOnly accept files you recognize.")
                 .setPositiveButton("Save",(d,n)->{approved=true;consent.countDown();})
                 .setNegativeButton("Decline",(d,n)->consent.countDown())
                 .setOnCancelListener(d->consent.countDown()).show();
@@ -126,6 +129,47 @@ final class PhoneShare {
             image.setVisibility(View.GONE);bar.setVisibility(View.GONE);
             line.setText(title);detail.setText(message);cancel.setText("Done");
         });
+    }
+    void accept(PhonePipe incoming,PhonePipe.FileInfo file){
+        pipe=incoming;
+        new Thread(()->{
+            try{receive(file);}
+            catch(Exception e){finish("Transfer interrupted","Check storage and Wi-Fi.");}
+            finally{pipe.close();}
+        },"NearbySave").start();
+    }
+    void multi(Uri uri,java.util.List<Nearby.Peer> peers){
+        java.util.Map<String,String> status=new java.util.LinkedHashMap<>();
+        String name=Nearby.alias(app);
+        for(var peer:peers)status.put(peer.name,"Waiting for approval");
+        line.setText("Sending nearby");
+        Runnable display=()->{
+            StringBuilder text=new StringBuilder();
+            for(var item:status.entrySet())text.append(item.getKey()).append(" · ").append(item.getValue()).append("\n");
+            detail.setText(text);
+        };
+        display.run();
+        java.util.concurrent.atomic.AtomicInteger remaining=new java.util.concurrent.atomic.AtomicInteger(peers.size());
+        for(var target:peers){
+            PhonePipe channel=new PhonePipe();channels.add(channel);
+            new Thread(()->{
+                boolean sent=false;
+                try(InputStream stream=app.getContentResolver().openInputStream(uri)){
+                    JSONObject info=Transfer.details(app,uri);
+                    var file=new PhonePipe.FileInfo(info.getString("name"),info.getLong("size"));
+                    int[] last={-1};
+                    channel.nearbySend(target.ip,target.port,target.tag,name,file,stream,(done,total)->{
+                        int pct=(int)(100.0*done/Math.max(1,total));
+                        if(last[0]==pct)return;last[0]=pct;
+                        update(()->{status.put(target.name,pct+"%");display.run();});
+                    });
+                    Dashboard.record(app,file,"Sent");sent=true;
+                }catch(Exception ignored){}finally{channel.close();}
+                String result=sent?"Sent":"Declined or interrupted";
+                update(()->{status.put(target.name,result);display.run();
+                    if(remaining.decrementAndGet()==0)finish("Transfer results",detail.getText().toString());});
+            },"NearbySend").start();
+        }
     }
     void begin(Uri uri,String code){
         sending=uri!=null;
