@@ -819,3 +819,18 @@ test('Live presence ignores malformed, self and unrelated networks and merges re
  assert.equal([...peers.values()][0].port,40001);
  assert.equal([...peers.values()][0].kind,'Android');
 });
+test('Nearby directory shares only current same-subnet Windows endpoints with a one-hop limit',async()=>{
+ const {directory}=await import('./windows/nearby.mjs');
+ const adapters=[{address:'192.168.1.4',netmask:'255.255.255.0'},{address:'10.0.0.2',netmask:'255.255.255.0'}];
+ const remote='192.168.1.21',own='Laptop-W-'+'a'.repeat(32);
+ const pc={ip:'192.168.1.3',kind:'Windows',tag:'b'.repeat(32),port:53056,expires:16000,name:'PrivateAlias'};
+ // No directUntil here. The laptop has only received the desktop's DNS-SD announcement.
+ const peers=[pc,{...pc,ip:remote},{...pc,ip:'192.168.1.5',kind:'Android'},
+  {...pc,ip:'192.168.1.6',expires:10},{...pc,ip:'10.0.0.12'},{...pc,ip:'192.168.1.7',port:20},pc];
+ assert.equal(directory(own,peers,adapters,remote,true,500),own+'\n192.168.1.3 53056 '+pc.tag);
+ assert.equal(directory(own,peers,adapters,remote,false,500),own);
+ assert.equal(directory(own,peers,adapters,'192.168.2.99',true,500),own);
+ assert.equal(directory(own,peers,adapters,remote,true,16000),own);
+ const many=Array.from({length:60},(_,i)=>({...pc,ip:'192.168.1.'+(i+25)}));
+ assert.equal(directory(own,many,adapters,remote,true,500).split('\n').length,13);
+});
