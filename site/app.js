@@ -83,7 +83,7 @@ if($('#sky')){
 }
 if($('#selectors')){
  const modes=[
-  ['transfer','QuickSend','Select nearby phones and PCs on your network. Each recipient can accept or decline the file.'],
+  ['transfer','QuickSend','Select nearby phones and PCs on your network. Accept to receive a file directly in Downloads or Files.'],
   ['mouse','Desk Link','Move the pointer across the screen edge to control a second Windows PC. Drag a file over or share copied text.'],
   ['phone','RemoteX','Turn your phone into a trackpad, keyboard or media remote. Pause a video from the sofa or advance a slide.']
  ];

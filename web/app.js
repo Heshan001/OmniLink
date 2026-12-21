@@ -116,11 +116,11 @@ function devices(){
 function list(vault=false,n=Infinity){
  const rows=state.files.filter(f=>f.vault===vault).slice(0,n);
  if(!rows.length)return `<button class="dropzone" data-a="${vault?'protect':'send'}">${tile(vault?'lock':'drop',vault?'violet':'blue',25)}<b>${vault?'Protect a file':'Drop files here'}</b><span>${vault?'Encrypt before sending':'or click to browse'}</span></button>`;
- return rows.map(f=>`<button class="file" data-a="file:${f.id}">${tile(f.vault?'lock':'file',f.vault?'violet':'blue',19)}<div><b>${t(f.name)}</b><small>${fmt(f.bytes)} · ${f.sender?'From '+t(f.sender):f.from===state.me?'To '+f.to.map(name).join(', '):'From '+name(f.from)}</small></div><small>${time(f.at)}</small>${I('right',15)}</button>`).join('');
+ return rows.map(f=>`<button class="file" data-a="file:${f.id}">${tile(f.vault?'lock':'file',f.vault?'violet':'blue',19)}<div><b>${t(f.name)}</b><small>${fmt(f.bytes)} · ${f.delivered&&!state.owner?'Saved on PC':f.sender?'From '+t(f.sender):f.from===state.me?'To '+f.to.map(name).join(', '):'From '+name(f.from)}</small></div><small>${time(f.at)}</small>${I('right',15)}</button>`).join('');
 }
 let launchChecked=false,availableUpdate;
 function showAvailable(){
- if(!availableUpdate||modal.open||uploading||updating||document.hidden||state?.near?.requests?.length)return;
+ if(!availableUpdate||inboxDialog.open||modal.open||uploading||updating||document.hidden||state?.near?.requests?.length)return;
  const info=availableUpdate;availableUpdate=null;
  sheet('OmniLink '+t(info.version)+' available','<p>Windows · '+fmt(info.size)+'</p><p>Restart OmniLink to install the update. Finish active transfers first.</p>'+
     btn('installUpdate:'+info.version,'Download and restart','refresh','primary wide')+btn('close','Later','','soft wide'));
@@ -130,6 +130,35 @@ function nearbyPanel(){
  return '<section class="glass panel">'+h('Nearby devices',btn('send','Send nearby','send','text'))+
   '<p>Your name · <b>'+t(state.near?.alias)+'</b></p><div id="around"></div><small id="recentNearby"></small></section>';
 }
+const inboxDialog=$('#incoming'),receiving=$('#receiving');
+let responding='',lastReceipt='',lastResult='',inboxInitialized=false;
+function receiveRequests(model){
+ if(!model)return;
+ const offer=model.requests[0];
+ if(!offer||offer.id!==inboxDialog.dataset.id){
+  if(inboxDialog.open)inboxDialog.close();
+  if(inboxDialog.dataset.id)inboxDialog.replaceChildren();
+  inboxDialog.dataset.id='';
+  if(offer&&responding!==offer.id){
+   inboxDialog.dataset.id=offer.id;
+   inboxDialog.innerHTML=tile('down','blue',25)+'<h2 id="incomingTitle">Incoming file</h2>'+
+    '<p><b>'+t(offer.sender)+'</b> wants to send you a file.</p>'+
+    '<div class="incoming-file">'+tile('file')+'<div><b>'+t(offer.name)+'</b><small>'+fmt(offer.bytes)+'</small></div></div>'+
+    '<p>Accept to save in <b>Downloads → OmniLink</b>.</p><small>Only accept files you expect.</small>'+
+    '<div class="decision">'+btn('rejectFile:'+offer.id,'Decline','','soft','autofocus')+btn('acceptFile:'+offer.id,'Accept','down','primary')+'</div>';
+   inboxDialog.showModal();
+  }
+ }
+ const transfers=model.receiving||[];
+ receiving.hidden=!transfers.length;
+ receiving.innerHTML=transfers.map(item=>'<b>Receiving · '+t(item.name)+'</b><small>'+fmt(item.done)+' / '+fmt(item.bytes)+'</small><progress max="'+(item.bytes||1)+'" value="'+item.done+'"></progress>').join('');
+ const receipt=state.files.find(f=>f.delivered);
+ if(inboxInitialized&&receipt&&receipt.id!==lastReceipt)notice('Saved '+receipt.name+' in Downloads → OmniLink');
+ else if(inboxInitialized&&model.history[0]!==lastResult&&model.history[0]?.startsWith('Could not save'))notice(model.history[0]);
+ lastReceipt=receipt?.id;lastResult=model.history[0];inboxInitialized=true;
+}
+inboxDialog.oncancel=e=>{e.preventDefault();if(!responding)act('rejectFile:'+inboxDialog.dataset.id).catch(error)};
+
 function renderNearby(){
  const model=state.near;
  if(!model)return;
@@ -212,7 +241,7 @@ function render(){
  case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+
   (state.canUpdate?panel(h('Software updates')+row('refresh','OmniLink '+t(state.version),'Windows x64 · GitHub Releases',btn('updates','Check for updates','refresh','primary'))):'')+
   (mobileUpdates?panel(h('Software updates')+row('refresh','Mobile '+t(mobileVersion),'Windows host '+t(state.version),btn('phoneUpdate','Check for updates','refresh','primary'))):'')+
-  panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for paired transfers',btn('target','Choose'))+floating()+row('vault',state.owner?'OmniLink '+t(state.version):'OmniLink Mobile'+(mobileVersion?' '+t(mobileVersion):''),'Open source · MIT · Local sharing',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
+  panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+floating()+row('vault',state.owner?'OmniLink '+t(state.version):'OmniLink Mobile'+(mobileVersion?' '+t(mobileVersion):''),'Open source · MIT · Local sharing',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
  case 'more':body.innerHTML=panel(h('Tools')+[...(state.owner?['desk']:[]),'work','auto','settings'].map(nav).join(''));break;
  }
  last=JSON.stringify([page==='transfer'?state.partial:null,state.files,state.devices,state.layouts,state.rules]);
@@ -297,7 +326,7 @@ async function refresh(force=false){
  if(!token||waiting)return;waiting=true;
  try{
   const prev=state?.win.app,previousDesk=JSON.stringify(state?.desk),priorEpoch=state?.epoch,priorIP=state?.ip;
-  state=await api('state',{battery,findPC:page==='desk'&&!!$('#deskhost')});
+  state=await api('state',{battery,alias:window.omniAlias||android?.nearbyAlias?.(),findPC:page==='desk'&&!!$('#deskhost')});
   if(state.owner&&priorEpoch!=null&&(priorEpoch!==state.epoch||priorIP!==state.ip)){
    force=true;
    if(modal.open&&$('#qr')&&$('#qr').dataset.epoch!==String(state.epoch)){
@@ -324,9 +353,7 @@ async function refresh(force=false){
   renderNearby();
   const request=state.pending[0];
   $('#alert').innerHTML=request?`<div class="approval glass"><div><b>${t(request.name)} · ${request.pin}</b><p>Match the code. Allow file access and PC controls only for your own device.</p></div>${btn('deny:'+request.id,'Deny')+btn('approve:'+request.id,'Allow','','primary')}</div>`:'';
-  const offer=state.near?.requests[0];
-  if(offer&&modal.open&&$('#nearby')&&!files.length)modal.close();
-  if(offer)$('#alert').innerHTML='<div class="approval glass"><div><b>'+t(offer.sender)+' wants to send '+t(offer.name)+'</b><p>'+fmt(offer.bytes)+' · Accept only expected files. Save in Transfers.</p></div>'+btn('rejectFile:'+offer.id,'Decline')+btn('acceptFile:'+offer.id,'Accept','','primary')+'</div>';
+  if(state.owner)receiveRequests(state.near);
   if(request&&modal.open&&$('#qr'))modal.close();
  }catch(e){if(e.status===401){sessionStorage.removeItem('key');token=null;landing('Pair this device again from your PC.')}else if(!offline){offline=true;notice('Host unavailable. Reconnecting…')}}finally{waiting=false}
 }
@@ -383,12 +410,17 @@ window.omniTransfer=p=>{
  if(p.event==='error'&&!uploading){error(Error(p.message));return}
  ended(p.message,p.event==='error');
 };
-function chooseFiles(vault=false,preset='',dropped=[],compat=false,legacy=false){
- if(state.owner&&!vault&&!legacy&&!preset?.startsWith('paired-')){
+function chooseFiles(vault=false,preset='',dropped=[],compat=false){
+ if(state.owner&&!vault){
+  if(preset?.startsWith('paired-')){
+   const paired=others().find(d=>d.id===preset.slice(7));
+   const matching=state.near.peers.filter(p=>p.name===paired?.alias);
+   preset=matching.length===1?matching[0].tag:'';
+  }
   useNative=false;files=[...dropped];
   sheet('Send nearby','<label class="pick">'+I('drop',26)+'<span id="selection">Drop files here or click to browse</span><input type="file" id="upload" multiple></label>'+
    '<p>You appear as <b>'+t(state.near.alias)+'</b>. Choose one or more devices. Each recipient approves the file.</p><div id="nearby" data-preset="'+t(preset)+'"></div>'+
-   btn('sendNear','Send files','send','primary wide')+btn('librarySend','PC library & paired transfers','','text wide'));
+   btn('sendNear','Send files','send','primary wide'));
   if(files.length)selected(files);
   $('#upload').onchange=()=>selected([...$('#upload').files]);renderNearby();return;
  }
@@ -421,7 +453,7 @@ async function sendFiles(vault){
    if(useNative){bridge({transfer:'run',token,to});return}
    abortTransfer=new AbortController();
    for(const f of items)await send(f,to,api,token,abortTransfer.signal,p=>paint($('.speed'),p));
-   ended('Files ready on the receiving device',false);
+   ended('Saved in Downloads → OmniLink on the PC',false);
   }catch(e){ended(e.name==='AbortError'?'Transfer stopped':e.message,true)}
   return;
  }
@@ -538,9 +570,20 @@ async function softwareUpdate(version){
 }
 async function act(code){
  const [a,x,y]=code.split(':');
- if(a==='acceptFile'||a==='rejectFile'){await api('near/reply',{id:x,allow:a==='acceptFile'});return refresh(true)}
+ if(a==='openInbox'){await api('near/folder');modal.close();return}
+ if(a==='acceptFile'||a==='rejectFile'){
+  if(responding||x!==inboxDialog.dataset.id)return;
+  responding=x;
+  try{
+   await api('near/reply',{id:x,allow:a==='acceptFile'});
+   if(inboxDialog.dataset.id===x)inboxDialog.close();
+   if(a==='acceptFile')notice('Accepted · Receiving in Downloads → OmniLink');
+   await refresh(true);
+  }finally{responding=''}
+  return;
+ }
  if(a==='near')return chooseFiles(false,x);
- if(a==='librarySend')return chooseFiles(false,'',files,false,true);
+
  if(a==='sendNear')return sendNearby([...document.querySelectorAll('[name=peer]:checked')].map(el=>el.value));
  if(a==='updates'||a==='installUpdate')return softwareUpdate(a==='installUpdate'?x:null);
  if(a==='desk'&&state.owner){const update=await deskAction(x,y,api);if(update)state.desk=update;render();return}
@@ -578,12 +621,14 @@ async function act(code){
   sheet(profile+' shortcuts','<p>Select actions for this profile. Clear all to use defaults.</p>'+Object.entries(window.keyOptions).map(([id,title])=>'<label class="option"><input name="keys" type="checkbox" value="'+id+'" '+(picked.includes(id)?'checked':'')+'>'+title+'</label>').join('')+btn('savekeys:'+profile,'Apply','','primary wide'));return;
  }
  if(a==='savekeys'){localStorage.setItem('keys-'+x,[...document.querySelectorAll('[name=keys]:checked')].map(el=>el.value).join(','));modal.close();render();return}
- if(a==='target'){
-  sheet('Universal Drop',others().map(d=>btn('default:'+d.id,t(d.name),'phone','soft wide')).join('')||'<p>Pair a device to set a default recipient.</p>');return
- }
- if(a==='default'){localStorage.target=x;modal.close();notice('Drop destination saved');return}
  if(a==='file'){
   const f=state.files.find(v=>v.id===x);
+  if(f?.delivered){
+   const details='<h3>'+t(f.name)+'</h3><p>'+fmt(f.bytes)+' · '+(state.owner?'From '+t(f.sender):'Sent to PC')+'</p><p>Saved in <b>Downloads → OmniLink</b> on the receiving PC.</p>';
+   return sheet(state.owner?'File received':'File delivered',details+
+    (state.owner&&state.live?btn('openInbox','Open folder','folder','primary wide'):'')+
+    btn('close','Done','','soft wide'));
+  }
   sheet(f.vault?'Encrypted file':'File details',`<h3>${t(f.name)}</h3><p>${fmt(f.bytes)} · ${f.sender?t(f.sender):name(f.from)} → ${f.to.map(name).join(', ')}</p>
   <p>${f.to.map(d=>name(d)+' · '+(f.received.includes(d)?'Fetched':state.devices.find(v=>v.id===d)?.online?'Available':'Queued')).join('<br>')}</p>
   ${f.vault?'<label>Passphrase<input type="password" id="pass"></label>':''}
@@ -662,9 +707,9 @@ window.omniPage=p=>{if(state&&Object.hasOwn(pages,p))act('go:'+p).catch(error)};
 window.omniBattery=b=>{battery=b};
 navigator.getBattery?.().then(b=>{const update=()=>battery=b.level*100;update();b.onlevelchange=update}).catch(()=>{});
 connect().catch(e=>landing(e.message));
-setInterval(()=>{if(state?.owner&&(!document.hidden&&($('#nearby')||uploading)||document.hidden))refresh()},1300);
+setInterval(()=>{if(state?.owner&&(!document.hidden||inboxDialog.open))refresh()},850);
+setInterval(()=>{if(state?.owner&&document.hidden)refresh()},3000);
 // Only poll quickly during the two-minute pairing window.
 setInterval(()=>{if(state?.owner&&modal.open&&$('#qr')&&Number($('#qr').dataset.expires)>Date.now())refresh()},280);
-setInterval(()=>{if(!document.hidden&&state&&page!=='desk')refresh()},2300);
-setInterval(()=>{if(!document.hidden&&state&&page==='desk')refresh()},750);
+setInterval(()=>{if(!document.hidden&&state&&!state.owner)refresh()},2300);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state)refresh()});

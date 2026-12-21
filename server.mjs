@@ -1,3 +1,4 @@
+import {downloadFolder,showInbox} from './windows/inbox.mjs';
 import {nearby,nickname} from './windows/nearby.mjs';
 import {deskLink} from './windows/desk.mjs';
 import {deskDiscovery,localNetwork} from './windows/network.mjs';
@@ -47,7 +48,7 @@ const allowedKeys=['volUp','volDown','mute','next','previous','play','tab','ente
 const rules=['mute','play','hide','lock','layout'];
 const cpuSample=()=>os.cpus().reduce((p,c)=>[p[0]+c.times.idle,p[1]+Object.values(c.times).reduce((a,b)=>a+b,0)],[0,0]);
 
-export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loopbackTest=false,deskLaunch,deskPort,updateRoot,testAddress}={}){
+export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loopbackTest=false,deskLaunch,deskPort,updateRoot,testAddress,receiveDir}={}){
   const local=dir||(live?path.join(process.env.LOCALAPPDATA,'OmniLink'):fs.mkdtempSync(path.join(os.tmpdir(),'omnilink-')));
   fs.mkdirSync(local,{recursive:true});
   const meta=path.join(local,'library.json'), helper=path.join(base,'build','Bridge.exe');
@@ -55,11 +56,14 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
   function save(){fs.writeFileSync(meta+'.tmp',JSON.stringify(store));fs.renameSync(meta+'.tmp',meta)}
   const admin=id(), waiting=new Map(), online=new Map(), transfers=new Map();
   if(!store.nearbyName){store.nearbyName=nickname();save()}
-  const near=nearby({alias:store.nearbyName,dir:local,commit:item=>{
+  const approvals=live||!!receiveDir;
+  const inbox=receiveDir||(live?downloadFolder():path.join(local,'Downloads','OmniLink'));
+  const aliases=new Map();
+  const near=nearby({alias:store.nearbyName,dir:inbox,commit:item=>{
     store.files.push(item);
-    try{save()}catch(e){store.files.pop();fs.rmSync(path.join(local,item.id),{force:true});throw e}
+    try{save()}catch{store.files.pop()}
   }});
-  const quick=turbo({local,store,save,requireThat,id,clean});
+  const quick=turbo({local,store,save,requireThat,id,clean,delivery:approvals?near:null,aliases});
   function discard(job){
     transfers.delete(job.item.id);
     fs.rmSync(job.dest,{force:true});
@@ -217,6 +221,10 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
         streams++;
         res.once('close',()=>streams--);
       }
+      if(route==='/near/folder'){
+        requireThat(owner&&live&&!loopbackTest,'PC only',403);
+        showInbox(inbox);return reply({ok:true});
+      }
       if(route==='/near/send'){
         requireThat(owner,'PC only',403);
         const bytes=Number(req.headers['content-length']),name=url.searchParams.get('name');
@@ -263,14 +271,17 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
         if(owner&&live&&!loopbackTest)near.update(network(),true);
         if(owner&&ip&&!loopbackTest&&b.findPC===true&&desk.status().phase==='idle')discovery.look();
         if(!owner&&Number.isFinite(b.battery)&&b.battery>=0&&b.battery<=100)user.battery=Math.round(b.battery);
+        if(!owner&&typeof b.alias==='string'&&/^[A-Za-z0-9-]{1,26}$/.test(b.alias))aliases.set(user.id,b.alias);
         const peers=owner?store.devices:[user];
-        const devices=[{...pc,online:true},...peers.map(({secret,device,...d})=>({...d,online:now-online.get(d.id)<9500}))];
+        const devices=[{...pc,online:true},...peers.map(({secret,device,...d})=>({...d,alias:aliases.get(d.id),online:now-online.get(d.id)<9500}))];
         // The host's other pairings are private, including multi-send recipient IDs.
         const related=v=>v==='pc'||v===user.id;
         const files=store.files.filter(visible).reverse().map(f=>owner?f:{
           ...f,from:related(f.from)?f.from:'previous',to:f.to.filter(related),received:f.received.filter(related)
         });
-        return reply({owner,near:owner?near.view():undefined,live,version,epoch,canUpdate:owner&&!!updates,desk:owner?{...desk.status(),nearby:discovery.nearby()}:undefined,me:user.id,ip:ip||(live?networkStatus:'Local preview'),devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
+        const inboxState=owner?near.view():undefined;
+        if(owner)inboxState.receiving.push(...quick.receiving());
+        return reply({owner,near:inboxState,live,version,epoch,canUpdate:owner&&!!updates,desk:owner?{...desk.status(),nearby:discovery.nearby()}:undefined,me:user.id,ip:ip||(live?networkStatus:'Local preview'),devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
           partial:quick.list(user),files,pending:owner?[...waiting.values()].filter(v=>!v.token).map(({name,id,pin})=>({name,id,pin})):[],
           layouts:store.layouts.map(({id,name,items})=>({id,name,count:items.length})),rules:store.rules.slice(-30).reverse()});
       }
@@ -282,6 +293,10 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       if(route==='/upload'){
         const q=url.searchParams, size=Number(req.headers['content-length']);
         requireThat(Number.isSafeInteger(size)&&size>=0,'Missing file size');
+        if(approvals&&!q.has('id')){
+          requireThat(q.getAll('to').every(v=>v==='pc'),'Send directly using Nearby',409);
+          requireThat(owner||q.has('vault'),'Use QuickSend to request approval',409);
+        }
         let job;
         if(q.has('id')){
           job=transfers.get(q.get('id'));
@@ -320,6 +335,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
           requireThat(owner||f.from===user.id,'Sender only',403);
           fs.rmSync(path.join(local,f.id),{force:true});store.files.splice(store.files.indexOf(f),1);save();return reply({ok:true});
         }
+        requireThat(!f.delivered,'Already saved in Downloads',409);
         res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':f.bytes});
         await pipeline(fs.createReadStream(path.join(local,f.id)),res);
         if(f.to.includes(user.id)&&!f.received.includes(user.id)){f.received.push(user.id);save()}return;

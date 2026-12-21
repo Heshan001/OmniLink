@@ -2,13 +2,13 @@
 
 [Website and downloads](https://omnilink-beryl.vercel.app/#downloads) · [Feature guide](https://omnilink-beryl.vercel.app/docs/)
 
-Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Mobile 0.7.0 opens directly on Overview with tabs for Transfers, Devices, Remote and Settings. Pairing a Windows host is optional and adds the PC dashboard.
+Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Mobile 0.7.1 opens directly on Overview with tabs for Transfers, Devices, Remote and Settings. Pairing a Windows host is optional and adds the PC dashboard.
 
 ## Downloads and setup
 
-Windows users can download [Setup for Windows x64](https://github.com/Heshan001/OmniLink/releases/download/v0.7.0/OmniLink-Setup-x64.exe) or the portable ZIP. Setup installs for the current user, adds a Start menu shortcut and offers a desktop shortcut. Quit existing hosts before running the installer. The installer is unsigned.
+Windows users can download [Setup for Windows x64](https://github.com/Heshan001/OmniLink/releases/download/v0.7.1/OmniLink-Setup-x64.exe) or the portable ZIP. Setup installs for the current user, adds a Start menu shortcut and offers a desktop shortcut. Quit existing hosts before running the installer. The installer is unsigned.
 
-Mobile downloads are the [Android 0.7.0 APK](https://github.com/Heshan001/OmniLink/releases/download/v0.7.0/OmniLink-Android-0.7.0.apk) and [iOS 0.7.0 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/v0.7.0/OmniLink-iOS-0.7.0-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
+Mobile downloads are the [Android 0.7.1 APK](https://github.com/Heshan001/OmniLink/releases/download/v0.7.1/OmniLink-Android-0.7.1.apk) and [iOS 0.7.1 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/v0.7.1/OmniLink-iOS-0.7.1-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
 
 The static website and product guide live in `site/`. Serve that directory as the web root without a build command. The website links to versioned GitHub release assets. When replacing downloads, check the file names, sizes, requirements and displayed SHA-256 values.
 
@@ -16,7 +16,7 @@ To build the setup wizard on Windows, install NSIS 3 with Modern UI 2, then run 
 
 ## Nearby file sharing
 
-Keep both apps open on the same trusted private IPv4 LAN. Each installation displays a generated name. Select Send file on mobile Overview or Send files on Windows, choose one or more destinations, and accept each incoming file on the receiving device. Windows also supports dropping files into the open send dialog. Received Windows files appear in Transfers. Mobile sends one file per selection. For phone QR compatibility use Phone QR on the sender and Receive → Scan phone QR on the receiver.
+Keep both apps open on the same trusted private IPv4 LAN. Each installation displays a generated name. Select Send file on mobile Overview or Send files on Windows, choose one or more destinations, and accept each incoming file on the receiving device. Windows also supports dropping files into the open send dialog. The receiver sees the sender, filename and size before transfer. Accept saves directly to Downloads → OmniLink on Windows and Android or Files → On My iPhone → OmniLink on iPhone. On Windows, Open folder is available from the transfer record. Existing files are preserved. Declined and expired requests do not save a file. Paired QuickSend uploads also require acceptance on Windows. Mobile sends one file per selection. For phone QR compatibility use Phone QR on the sender and Receive → Scan phone QR on the receiver.
 
 Discovery uses local DNS-SD (_omnilink._tcp.local, UDP 5353). File streams use a separate TCP listener with an ephemeral port and no PC control commands. The receiver key is checked against the advertisement. Advertisements and names are unauthenticated. Only use networks you trust, verify names with recipients, and decline unexpected requests. Allow local network access and private-network firewall access. Guest isolation or multicast filtering can block discovery. Nearby transfers need foreground apps and start over after interruption. Paired PC controls, the PC library and Desk Link remain separate.
 
@@ -40,7 +40,7 @@ Maintainers should publish a stable GitHub release tagged `vX.Y.Z` matching pack
 
 ## Desk Link for Windows
 
-Use 0.7.0 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Direct transfers between phones are available from mobile 0.4 onwards. No phone is required. Desk Link shares input between independent desktops.
+Use 0.7.1 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Direct transfers between phones are available from mobile 0.4 onwards. No phone is required. Desk Link shares input between independent desktops.
 
 1. On the receiving PC, open **Desk Link → Second PC → Allow connection**. The invitation lasts two minutes.
 2. On the PC with your keyboard and mouse, select **Desk Link → Main PC**. Choose where the second PC sits and choose the keyboard shortcut. If just one waiting PC is found, its address fills in automatically. Check it against the other screen or enter the address manually. Press **Connect**.
@@ -82,7 +82,7 @@ For the initial install, use the website. Future releases can be checked manuall
 
 ## QuickSend Turbo
 
-Update both the PC and phone. Start with **Send files**. From 1,000,000,000 bytes per file, QuickSend uses 16 MiB blocks, samples batches with 1, 2 and up to 4 workers and backs off when more workers stop helping. A faster connection is not guaranteed. The dial shows measured MB/s and an estimated remaining time. Smaller transfers use one worker and 4 MiB blocks. The PC checks available space before starting each file. Phone clients check the selected destination when storage information is available.
+For Turbo, update the Windows host and phone. Use Send files from the paired phone dashboard. From 1,000,000,000 bytes per file, QuickSend uses 16 MiB blocks, samples batches with 1, 2 and up to 4 workers and backs off when more workers stop helping. A faster connection is not guaranteed. The dial shows measured MB/s and an estimated remaining time. Smaller transfers use one worker and 4 MiB blocks. The PC checks available space before starting each file. Phone clients check the selected destination when storage information is available.
 
 - **Resume** an interrupted upload by selecting the same unmodified file and same recipients on the same installation. If necessary, scan the new PC code and approve pairing again. The device identity is stored per PC address. Forgetting the device, reinstalling or changing addresses can break this association. Verified blocks are read locally again and skipped. PC upload checkpoints survive host restarts and expire after seven days of inactivity while the host runs. Under Transfers, discard unwanted partial uploads to reclaim space.
 - **Android** uses a data sync foreground service. Allow notifications to see transfer progress. Use a local, seekable file. Choose the destination before downloading. A stopped transfer may leave an incomplete document. Choose Save again and Resume if the document provider granted persistent access. Only resume into an untouched partial document. The app writes directly to that document. If the source cannot be read this way, use compatibility mode for sending.
@@ -129,7 +129,7 @@ On Windows the host uses loopback port 43780 and TCP 43781 on the first private 
 | Dynamic Control Panel | Customizable shortcut profiles for common browsers, PowerPoint, Word and a general fallback. Windows integrity levels can prevent remote input. |
 | Vault | Client-side AES-256-GCM with PBKDF2-SHA256, 600,000 rounds, per-file salt and unique block IVs. Legacy files remain readable. Contents are encrypted, file names and transfer metadata remain visible. Keep the passphrase safe, there is no reset. |
 | Privacy Panic Button | Minimize normal windows after confirmation. This does not mute notifications or hide protected windows. |
-| Universal Drop | Drop onto the Windows dashboard, pick recipients and send. Pending downloads stay in the host library. |
+| Universal Drop | Drop onto the Windows dashboard, pick recipients and send. Each recipient chooses whether to accept. |
 
 ## Data and limitations
 

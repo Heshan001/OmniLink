@@ -7,10 +7,10 @@ import {start} from './server.mjs';
 import {createHash} from 'node:crypto';
 import {seal,unseal,encryptFile,readFile,sealedSize} from './web/vault.js';
 
-async function fixture(t){
+async function fixture(t,delivery=false){
  const calls=[];
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'omni-spec-'));
- const app=await start({port:0,dir,bridge:async(cmd,p)=>{
+ const app=await start({port:0,dir,receiveDir:delivery?path.join(dir,"Downloads","OmniLink"):undefined,bridge:async(cmd,p)=>{
   calls.push({cmd,p});
   return cmd==='capture'?[{app:'Sample'}]:cmd==='status'?{app:'Browser',disk:42}:1;
  }});
@@ -715,4 +715,50 @@ test('Nearby DNS-SD finds a PC, rejects other subnets and removes goodbye record
  assert.deepEqual([...first.peers.values()].map(d=>d.name),['Sky-Otter-14BB01']);
  assert.equal([...second.peers.values()][0].ip,'192.168.8.3');
  second.stop();dispatch();assert.equal(first.peers.size,0);
+});
+import {safeName,saveIncoming} from './windows/inbox.mjs';
+test('Accepted files appear once in Downloads, preserve old files and remove incomplete parts',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'omni-save-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file={name:'report.txt',bytes:4};
+ fs.writeFileSync(path.join(dir,file.name),'keep');
+ const save=data=>saveIncoming(dir,file,[Buffer.from(data)],()=>{});
+ const names=await Promise.all([save('test'),save('data')]);
+ assert.deepEqual(names.slice().sort(),['report (1).txt','report (2).txt']);
+ assert.equal(fs.readFileSync(path.join(dir,file.name),'utf8'),'keep');
+ assert.equal(fs.readFileSync(path.join(dir,names[1]),'utf8'),'data');
+ await assert.rejects(save('bad'));
+ assert.equal(fs.readdirSync(dir).length,3);
+ assert.equal(safeName('CON.txt'),'_CON.txt');
+ assert.doesNotMatch(safeName('../a:b'),/[/:]/);
+ assert.equal(await saveIncoming(dir,{name:'empty',bytes:0},[],()=>{}),'empty');
+});
+test('Paired phone must wait before upload and finish only after automatic save',async t=>{
+ const {app,req,join}=await fixture(t,true);
+ const {token}=await join('iPhone');
+ await req('state',token,{alias:'Mint-Fox-012345'});
+ const inbox=path.join(app.local,'Downloads','OmniLink');
+ const data=Buffer.from('abc'),name='picture.png';
+ for(const allow of [false,true]){
+  const pending=req('turbo/start',token,{name,bytes:3,to:['pc']},allow?200:409);
+  let request;
+  for(let i=0;i<40&&!request;i++){
+   request=(await req('state')).near.requests[0];
+   if(!request)await new Promise(r=>setTimeout(r,10));
+  }
+  assert.equal(request.sender,'Mint-Fox-012345');assert.equal(request.bytes,3);assert.equal(request.name,name);
+  assert.equal(fs.existsSync(inbox),false);
+  assert.equal(fs.readdirSync(app.local).some(n=>n.endsWith('.incoming')),false);
+  await req('near/reply',app.admin,{id:request.id,allow});
+  const {id}=await pending;
+  if(!allow)continue;
+  const res=await fetch(app.url+'/turbo/put?id='+id+'&index=0',{method:'POST',headers:{'X-Omni':'1',Authorization:'Bearer '+token,'X-Digest':createHash('sha256').update(data).digest('hex')},body:data});
+  assert.equal(res.status,200);
+  await req('turbo/finish',token,{id});
+  await req('turbo/finish',token,{id});
+  assert.deepEqual(fs.readFileSync(path.join(inbox,name)),data);
+  assert.deepEqual(fs.readdirSync(inbox),[name]);
+  assert.equal((await req('state')).files[0].delivered,true);
+  assert.equal(fs.existsSync(path.join(app.local,id)),false);
+ }
 });

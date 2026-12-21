@@ -175,3 +175,11 @@ aside,.desktophead{display:none}.mobilebrand{display:block!important}header{marg
 #nearby .option:has(:checked){outline:1px solid #438cff;outline-offset:-2px;background:#408eff1a}
 #nearby b,.approval b{overflow-wrap:anywhere}
 #nearby small{margin-left:auto;text-align:right}
+#incoming{width:min(92vw,420px);padding:28px;text-align:center;border-radius:28px;overflow-wrap:anywhere}
+#incoming h2{font-size:23px;margin:12px 0 5px}
+#incoming p{margin:7px 0;color:var(--ink)}
+#incoming .incoming-file{display:flex;align-items:center;text-align:left;gap:14px;margin:21px 0;background:var(--tone);padding:16px;border-radius:17px}
+.incoming-file small,#receiving small{display:block;margin-top:5px}
+#incoming .decision{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:24px}
+#receiving{position:fixed;right:22px;bottom:22px;background:var(--bg);padding:18px;border-radius:18px;border:1px solid var(--edge);box-shadow:var(--shadow);z-index:9;width:min(330px,90vw);overflow-wrap:anywhere}
+#receiving progress{display:block;margin-bottom:6px}

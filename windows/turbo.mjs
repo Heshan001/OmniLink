@@ -8,7 +8,7 @@ const sha=data=>crypto.createHash('sha256').update(data).digest('hex');
 const writable=(job,i)=>Math.min(job.block,job.item.bytes-i*job.block);
 const slots=job=>Math.ceil(job.item.bytes/job.block);
 
-export function turbo({local,store,save,requireThat:check,id,clean}){
+export function turbo({local,store,save,requireThat:check,id,clean,delivery,aliases}){
  const jobs=new Map(),reads=new Map();
  const file=(key,suffix='')=>path.join(local,key+suffix);
  function discard(job){
@@ -57,9 +57,17 @@ export function turbo({local,store,save,requireThat:check,id,clean}){
    const disk=fs.statfsSync(local);
    const have=prior?Object.keys(prior.hashes).reduce((n,i)=>n+writable(prior,+i),0):0;
    check(bytes-have<=disk.bavail*disk.bsize,'Not enough free space on this PC',507);
-   if(prior){prior.at=Date.now();return reply({id:prior.item.id,block,name,bytes,hashes:prior.hashes})}
+   if(delivery){
+    check(to.length===1&&to[0]==='pc','Use Send nearby to deliver to other devices',409);
+    if(user.id!=='pc'){
+     const sender=aliases.get(user.id)||user.name;
+     const approved=await delivery.approve({sender,name,bytes},res);
+     check(approved&&allowed()&&!res.destroyed,'Declined or request expired',409);
+    }
+   }
+   if(prior){check(jobs.get(prior.item.id)===prior,'Transfer expired',409);prior.approved=true;prior.at=Date.now();return reply({id:prior.item.id,block,name,bytes,hashes:prior.hashes})}
    const item={id:id(),name,bytes,from:user.id,to,at:Date.now(),vault:false,received:[]};
-   const job={item,stamp,block,hashes:{},busy:new Set(),at:Date.now()};
+   const job={item,stamp,block,hashes:{},busy:new Set(),at:Date.now(),approved:true};
    try{
     fs.writeFileSync(file(item.id,'.incoming'),'',{flag:'wx'});
     fs.writeFileSync(file(item.id,'.blocks'),'',{flag:'wx'});
@@ -70,7 +78,7 @@ export function turbo({local,store,save,requireThat:check,id,clean}){
   }
   if(['info','get','received'].includes(op)){
    const f=store.files.find(v=>v.id===key&&visible(v)&&!v.vault);
-   check(f,'File unavailable',404);
+   check(f&&!f.delivered,'File unavailable',404);
    const block=blockFor(f.bytes);
    if(op==='info')return reply({id:f.id,name:f.name,bytes:f.bytes,block});
    if(op==='received'){
@@ -102,14 +110,24 @@ export function turbo({local,store,save,requireThat:check,id,clean}){
   check(job&&(job.item.from===user.id||op==='discard'&&user.id==='pc'),'Transfer unavailable',404);
   job.at=Date.now();
   if(op==='discard'){check(!job.busy.size,'Stop the active transfer first',409);discard(job);return reply({ok:true})}
+  if(delivery&&user.id!=='pc')check(job.approved,'Request approval to resume',409);
   if(op==='finish'){
    check(!job.busy.size&&Object.keys(job.hashes).length===slots(job)&&fs.statSync(file(key,'.incoming')).size===job.item.bytes,'Missing blocks',409);
+   if(delivery&&user.id!=='pc'){
+    job.busy.add(-1);
+    try{
+     const receipt=await delivery.deliver({...job.item,sender:aliases.get(user.id)||user.name},file(key,'.incoming'));
+     store.files.push(receipt);
+     try{save()}catch{store.files.pop()}
+     discard(job);return reply({ok:true});
+    }finally{job.busy.delete(-1)}
+   }
    fs.renameSync(file(key,'.incoming'),file(key));
    job.item.at=Date.now();store.files.push(job.item);
    try{save()}catch(e){store.files.pop();fs.renameSync(file(key),file(key,'.incoming'));throw e}
    discard(job);return reply({ok:true});
   }
-  check(op==='put','Unknown transfer operation',404);
+  check(op==='put'&&!job.busy.has(-1),'Unknown or completed transfer',409);
   validSlot(job);
   const expected=req.headers['x-digest'],size=writable(job,index);
   check(/^[a-f0-9]{64}$/.test(expected)&&Number(req.headers['content-length'])===size,'Invalid block headers');
@@ -146,5 +164,11 @@ export function turbo({local,store,save,requireThat:check,id,clean}){
  }
  const busy=()=>reads.size>0&&[...reads.values()].some(n=>n>0)||
   [...jobs.values()].some(job=>job.busy.size>0||Date.now()-job.at<30000);
- return {handle,list,sweep,busy};
+ function receiving(){
+  return [...jobs.values()].filter(j=>j.approved&&j.item.from!=='pc'&&Date.now()-j.at<20000&&!j.busy.has(-1)).map(j=>({
+   id:j.item.id,name:j.item.name,bytes:j.item.bytes,
+   done:Object.keys(j.hashes).reduce((n,i)=>n+writable(j,+i),0)
+  }));
+ }
+ return {handle,list,sweep,busy,receiving};
 }

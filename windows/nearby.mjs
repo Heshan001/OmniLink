@@ -1,8 +1,7 @@
 import net from 'node:net';
 import dgram from 'node:dgram';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+import {saveIncoming,safeName,publish} from './inbox.mjs';
 import {once} from 'node:events';
 import dns from '../vendor/dns-packet.cjs';
 import {sameLAN} from './network.mjs';
@@ -185,7 +184,7 @@ export function discovery(adapter,instance,port,peers,create=dgram.createSocket)
 }
 
 export function nearby({alias,dir,commit}){
- const peers=new Map(),requests=new Map(),active=new Set(),sending=new Map(),history=[];
+ const receiving=new Map(),peers=new Map(),requests=new Map(),active=new Set(),sending=new Map(),history=[];
  const identity=keys();
  let server,closeDNS,ip,until=0;
  function stop(){
@@ -195,25 +194,29 @@ export function nearby({alias,dir,commit}){
  }
  function result(message){history.unshift(message);history.length=Math.min(history.length,5)}
  function approve(file,socket){
+  if(requests.size>=10)return Promise.resolve(false);
   return new Promise(resolve=>{
    const id=crypto.randomUUID();
    const timer=setTimeout(()=>decide(false),105000);
    function decide(ok){clearTimeout(timer);requests.delete(id);resolve(ok)}
-   requests.set(id,{...file,id,decide});
+   requests.set(id,{...file,name:safeName(file.name),id,decide});
    socket.once('close',()=>decide(false));
   });
  }
- async function save(info,chunks){
-  const disk=fs.statfsSync(dir);ensure(disk.bavail*disk.bsize>=info.bytes);
-  const id=crypto.randomBytes(24).toString('base64url'),temp=path.join(dir,id+'.part');
+ async function deliver(info,temp,chunks){
+  const id=info.id||crypto.randomBytes(24).toString('base64url');
+  const progress={id,name:safeName(info.name),bytes:info.bytes,done:0,sender:info.sender};
+  receiving.set(id,progress);
   try{
-   const fd=await fs.promises.open(temp,'wx');
-   try{for await(const data of chunks)await fd.writeFile(data);await fd.sync()}finally{await fd.close()}
-   fs.renameSync(temp,path.join(dir,id));
-   commit({id,...info,from:'pc',to:['pc'],at:Date.now(),vault:false,received:[]});
-   result('Received '+info.name+' · Open Transfers to save');
-  }catch(e){fs.rmSync(temp,{force:true});result('Could not receive '+info.name);throw e}
+   const name=temp?await publish(dir,temp,info):await saveIncoming(dir,info,chunks,n=>progress.done=n);
+   const receipt={id,name,bytes:info.bytes,sender:info.sender,from:info.from||'pc',to:['pc'],at:Date.now(),vault:false,received:['pc'],delivered:true};
+   if(!temp)commit(receipt);
+   result('Saved '+name+' in Downloads → OmniLink');
+   return receipt;
+  }catch(e){result('Could not save '+progress.name+' · Check Downloads and free space');throw e}
+  finally{receiving.delete(id)}
  }
+ async function save(info,chunks){await deliver(info,null,chunks)}
  function update(adapter,open){
   if(open)until=Date.now()+15000;
   if(!adapter||Date.now()>until&&!active.size&&!sending.size){if(server)stop();return}
@@ -240,7 +243,7 @@ export function nearby({alias,dir,commit}){
    result('Sent '+file.name+' to '+peer.name);
   }finally{sending.delete(id)}
  }
- return {stop,update,send,busy:()=>active.size>0||sending.size>0,
+ return {stop,update,send,approve,deliver,busy:()=>active.size>0||sending.size>0||requests.size>0||receiving.size>0,
   decide:(id,ok)=>requests.get(id)?.decide(ok===true),
-  view:()=>({alias,peers:[...peers.values()].filter(x=>x.expires>Date.now()),requests:[...requests.values()],history,sending:[...sending.values()]})};
+  view:()=>({alias,receiving:[...receiving.values()],peers:[...peers.values()].filter(x=>x.expires>Date.now()),requests:[...requests.values()],history,sending:[...sending.values()]})};
 }

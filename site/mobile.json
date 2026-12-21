@@ -1,6 +1,6 @@
 {
-  "version": "0.7.0",
-  "androidCode": 7,
-  "android": "b1ee4b92f60c6b9f538ca2d0bcce14023c025aeb82663e0e190597d38f221c63",
-  "ios": "9ff3ea2efa9f906931ecc5427426426e51675b14e559f3af9b7ab0adbbd1e5f4"
+  "version": "0.7.1",
+  "androidCode": 8,
+  "android": "ca100317aac565079c50aa7965b4e7a446411b7fd76ea9a262cdd705c78c0d33",
+  "ios": "2ed02c2f87209055fafe72dfd44cda32c33e488b68155254e2c5cc9039b37fc2"
 }
