@@ -120,6 +120,14 @@ public class Main extends Activity {
     }
 
     private PhoneShare direct;
+    private final MobileUpdate updater=new MobileUpdate(this);
+    void appearance(boolean dark){
+        getSharedPreferences("phone-overview",0).edit().putBoolean("dark",dark).apply();
+        int color=dark?0xff0d1729:0xffe1eeff;
+        if(root!=null)root.setBackgroundColor(color);
+        getWindow().setStatusBarColor(color);getWindow().setNavigationBarColor(color);
+        getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    }
     private Dashboard dashboard;
     private boolean pendingRemote;
     private boolean onHome,scanPhone;
@@ -193,6 +201,7 @@ public class Main extends Activity {
         root=base();
         if(dashboard==null)dashboard=new Dashboard(this);
         root.addView(dashboard,-1,-1);setContentView(root);
+        appearance(getSharedPreferences("phone-overview",0).getBoolean("dark",false));
         dashboard.onResume();
         dashboard.refresh();
     }
@@ -201,9 +210,8 @@ public class Main extends Activity {
         switch(action){
             case "pair": case "control":
                 pendingRemote="control".equals(action);start(null);break;
-            case "send":
-                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                    .setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),55);break;
+            case "updates":updater.check();break;
+            case "send":chooseSource(55);break;
             case "receive":
                 scanPhone=true;
                 new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
@@ -328,7 +336,24 @@ public class Main extends Activity {
         }catch(Exception e){fail("Could not start transfer.");}
     }
     void pickNative(){
-        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),41);
+        chooseSource(41);
+    }
+    private void chooseSource(int request){
+        new android.app.AlertDialog.Builder(this).setTitle("Choose a source")
+            .setItems(new String[]{"Files","Gallery"},(d,which)->{
+                boolean multi=request==41;
+                Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,multi);
+                if(which==1){
+                    if(Build.VERSION.SDK_INT>=33){
+                        pick=new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES);
+                        if(multi)pick.putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX,android.provider.MediaStore.getPickImagesMaxLimit());
+                    }else{
+                        pick.setAction(Intent.ACTION_GET_CONTENT).putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/*","video/*"});
+                    }
+                }
+                try{startActivityForResult(pick,request);}catch(ActivityNotFoundException e){note("Open Files to choose your media.");}
+            }).setNegativeButton("Cancel",null).show();
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] grants){
         super.onRequestPermissionsResult(code,names,grants);
@@ -340,6 +365,10 @@ public class Main extends Activity {
           .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,p.optString("name","File")),42);
     }
     private class Exports {
+        @JavascriptInterface public String version(){return MobileUpdate.version(Main.this);}
+        @JavascriptInterface public boolean dark(){return getSharedPreferences("phone-overview",0).getBoolean("dark",false);}
+        @JavascriptInterface public void appearance(boolean dark){runOnUiThread(()->Main.this.appearance(dark));}
+        @JavascriptInterface public void updates(){runOnUiThread(updater::check);}
         @JavascriptInterface public String identity(){
             String key="device."+address;
             String id=getPreferences(0).getString(key,null);

@@ -55,7 +55,13 @@ jobs:
       - name: Set up the Android 35 toolchain
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
-      - run: gradle -p android :app:assembleDebug
+      - run: gradle -p android :app:assembleDebug :app:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-unsigned
+          path: android/app/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
+          retention-days: 3
       - name: Verify APK signature and launcher activity
         run: |
           apk=android/app/build/outputs/apk/debug/app-debug.apk
