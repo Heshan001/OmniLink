@@ -5,7 +5,7 @@ Set-Location -LiteralPath $src
 $out = (New-Item -Path $OutputDirectory -ItemType Directory -Force).FullName
 $stage = Join-Path $out ('stage-' + [guid]::NewGuid().ToString('N'))
 New-Item -Path $stage -ItemType Directory | Out-Null
-$contents = @('android','ios','mobile','tests','windows','web','vendor','.github','.gitignore','package.json','test.mjs','server.mjs','LICENSE','README.md','NOTICE','OmniLink.cmd')
+$contents = @('android','ios','mobile','tests','tools','windows','web','vendor','.github','.gitignore','package.json','test.mjs','server.mjs','LICENSE','README.md','NOTICE','OmniLink.cmd')
 foreach ($file in $contents){Copy-Item -LiteralPath (Join-Path $src $file) -Destination $stage -Recurse}
 & tar.exe -a -cf (Join-Path $out 'OmniLink-source.zip') -C $stage .
 if ($LASTEXITCODE -ne 0) {throw 'Source packaging failed'}

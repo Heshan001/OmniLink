@@ -7,7 +7,22 @@
   "redirects": [
     {
       "source": "/downloads/OmniLink-Setup-x64.exe",
-      "destination": "https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Setup-x64.exe",
+      "destination": "https://github.com/Heshan001/OmniLink/releases/download/v0.6.2/OmniLink-Setup-x64.exe",
+      "permanent": false
+    },
+    {
+      "source": "/downloads/OmniLink-Android-0.6.2.apk",
+      "destination": "https://github.com/Heshan001/OmniLink/releases/download/v0.6.2/OmniLink-Android-0.6.2.apk",
+      "permanent": false
+    },
+    {
+      "source": "/downloads/OmniLink-iOS-0.6.2-unsigned.ipa",
+      "destination": "https://github.com/Heshan001/OmniLink/releases/download/v0.6.2/OmniLink-iOS-0.6.2-unsigned.ipa",
+      "permanent": false
+    },
+    {
+      "source": "/downloads/OmniLink-Windows-x64.zip",
+      "destination": "https://github.com/Heshan001/OmniLink/releases/download/v0.6.2/OmniLink-Windows-x64.zip",
       "permanent": false
     },
     {
@@ -18,11 +33,6 @@
     {
       "source": "/downloads/OmniLink-iOS-0.5-unsigned.ipa",
       "destination": "https://github.com/Heshan001/OmniLink/releases/download/mobile-v0.5/OmniLink-iOS-0.5-unsigned.ipa",
-      "permanent": false
-    },
-    {
-      "source": "/downloads/OmniLink-Windows-x64.zip",
-      "destination": "https://github.com/Heshan001/OmniLink/releases/download/v0.6.1/OmniLink-Windows-x64.zip",
       "permanent": false
     }
   ],
@@ -54,6 +64,15 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=86400, stale-while-revalidate=604800"
+        }
+      ]
+    },
+    {
+      "source": "/mobile.json",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
         }
       ]
     }
