@@ -12,7 +12,7 @@ struct PhoneHome: View {
     @StateObject private var transfer=PhoneShare()
     @EnvironmentObject var nearby:Nearby
     private struct Selection{
-        let url:URL,recipients:Recipients
+        let urls:[URL],recipients:Recipients
     }
     @State private var chosen:Selection?
     @State private var scanning=false
@@ -38,11 +38,11 @@ struct PhoneHome: View {
                 if action=="send" || action.hasPrefix("send:"){
                     let id=action=="send" ? nil : String(action.dropFirst(5))
                     let initial=Recipients(nearby.devices,preferred:id)
-                    picker.begin(multiple:false){urls in
-                        guard let url=urls.first else{return}
+                    picker.begin{urls in
+                        guard !urls.isEmpty else{return}
                         var recipients=initial
                         recipients.merge(nearby.devices)
-                        problem="";chosen=Selection(url:url,recipients:recipients)
+                        problem="";chosen=Selection(urls:urls,recipients:recipients)
                     }
                     return
                 }
@@ -61,13 +61,13 @@ struct PhoneHome: View {
         } message:{Text(problem)}
         .overlay {
             if let selection=chosen {
-                let url=selection.url
+                let urls=selection.urls
                 ZStack {
                     Color.black.opacity(0.28).ignoresSafeArea()
-                    NearbyPicker(url:url,initial:selection.recipients,send:{targets in
+                    NearbyPicker(urls:urls,initial:selection.recipients,send:{targets in
                         chosen=nil
-                        if targets.isEmpty {transfer.send(url)} else {transfer.sendNearby(url,targets,nearby)}
-                    },cancel:{chosen=nil;ImportFiles.releaseCopies([url])})
+                        transfer.send(urls,targets,nearby)
+                    },cancel:{chosen=nil;ImportFiles.releaseCopies(urls)})
                 }
             }
         }
@@ -123,7 +123,7 @@ struct PhoneHome: View {
     @Published var image:UIImage?
     @Published var fraction:Double?
     @Published var savedURL:URL?
-    private var group=[PhonePipe]()
+    private var group=[String:PhonePipe]()
     private var results=[String:String]()
     private var current:PhonePipe?
     private var incoming:PhoneFile?
@@ -137,7 +137,7 @@ struct PhoneHome: View {
         return pipe
     }
     func stop(){
-        group.forEach{$0.cancel()};group=[];results=[:]
+        group.values.forEach{$0.cancel()};group=[:];results=[:]
         current?.cancel();current=nil
         consent?.signal();consent=nil;incoming=nil
         active=false;waiting=false;finished=false;image=nil;fraction=nil;savedURL=nil
@@ -188,69 +188,66 @@ struct PhoneHome: View {
         }
         DispatchQueue.main.async {self.end(pipe,"Transfer interrupted",message)}
     }
-    func send(_ url:URL){
-        let pipe=begin("Preparing file")
-        DispatchQueue.global(qos:.userInitiated).async {
-            defer {pipe.finish()}
-            defer {Task { @MainActor in ImportFiles.releaseCopies([url]) }}
-            let access=url.startAccessingSecurityScopedResource()
-            defer {if access {url.stopAccessingSecurityScopedResource()}}
-            do {
-                let values=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey])
-                guard values.isRegularFile==true,let count=values.fileSize else {throw PipeError.file}
-                let file=try PhoneFile(url.lastPathComponent,Int64(count))
-                let source=try FileHandle(forReadingFrom:url)
-                defer {try? source.close()}
-                try pipe.send(ip:PhonePipe.wifi(),file:file,source:source,offer:{ code in
-                    DispatchQueue.main.async {if self.current===pipe {self.display(code,file)}}
-                },progress:self.progress(pipe,"Sending"))
-                DispatchQueue.main.async {PhoneLog.record(file.name,file.bytes,"Sent");self.end(pipe,"File sent","The other phone saved your file.")}
-            }catch {self.failure(pipe,error)}
-        }
-    }
-    func sendNearby(_ url:URL,_ targets:[Destination],_ nearby:Nearby){
-        let session=begin("Sending nearby")
+    func send(_ urls:[URL],_ targets:[Destination],_ nearby:Nearby){
+        let session=begin(targets.isEmpty ? "Preparing QR" : "Sending nearby")
         let queue=DispatchGroup(),alias=Nearby.alias
-        for target in targets{
-            let back=nearby.takeReturn(target)
-            let pipe=back ?? PhonePipe()
-            group.append(pipe)
-            results[target.name]="Waiting for approval"
+        let recipients:[Destination?]=targets.isEmpty ? [nil] : targets.map{Optional($0)}
+        let ids=recipients.map{$0?.id ?? "qr"}
+        for target in recipients{
+            let id=target?.id ?? "qr",name=target?.name ?? "Phone QR"
+            results[id]=name+" · Preparing…"
             queue.enter()
-            DispatchQueue.global(qos:.userInitiated).async {
-                defer{pipe.finish();queue.leave()}
-                let access=url.startAccessingSecurityScopedResource()
-                defer{if access{url.stopAccessingSecurityScopedResource()}}
-                do{
-                    let file=try FileHandle(forReadingFrom:url)
-                    defer{try? file.close()}
-                    let info=try PhoneFile(url.lastPathComponent,Int64(try file.seekToEnd()))
-                    try file.seek(toOffset:0)
-                    var last = -1
-                    let report:PhonePipe.Progress={done,total in
-                        let pct=Int(100*Double(done)/Double(max(1,total)))
-                        if pct==last{return};last=pct
-                        DispatchQueue.main.async {self.mark(session,target.name,"\(pct)%")}
+            DispatchQueue.global(qos:.userInitiated).async{
+                defer{queue.leave()}
+                var sent=0,failed=[String]()
+                FileBatch.send(urls,alias:alias,next:{index in
+                    DispatchQueue.main.sync{ () -> FileBatch.Route? in
+                        guard self.current===session else{return nil}
+                        let device=target.flatMap{peer in nearby.devices.first{$0.id==peer.id} ?? peer}
+                        let back=device.flatMap{nearby.takeReturn($0)}
+                        let pipe=back ?? PhonePipe()
+                        self.group[id]=pipe
+                        self.fraction=nil;self.image=nil
+                        let step="\(index+1) of \(urls.count) · "+urls[index].lastPathComponent
+                        self.results[id]=name+" · "+step+"\n"+(target==nil ? "Preparing QR" : "Waiting for approval")
+                        self.detail=ids.compactMap{self.results[$0]}.joined(separator:"\n\n")
+                        return FileBatch.Route(pipe:pipe,destination:device,returning:back != nil)
                     }
-                    if back != nil{try pipe.sendBack(name:alias,file:info,source:file,progress:report)}
-                    else{try pipe.nearbySend(ip:target.ip,port:target.port,tag:target.tag,name:alias,file:info,source:file,progress:report)}
-                    DispatchQueue.main.async {
-                        PhoneLog.record(info.name,info.bytes,"Sent")
-                        self.mark(session,target.name,"Sent")
+                },offer:{index,code,file in
+                    DispatchQueue.main.async{
+                        guard self.current===session else{return}
+                        self.display(code,file)
+                        self.title="Scan code \(index+1) of \(urls.count)"
                     }
-                }catch{DispatchQueue.main.async {self.mark(session,target.name,"Declined or interrupted")}}
+                },progress:{index,pct in
+                    DispatchQueue.main.async{
+                        guard self.current===session else{return}
+                        self.image=nil
+                        if ids.count==1{self.fraction=Double(pct)/100}
+                        self.title="Sending"
+                        self.results[id]=name+" · \(index+1) of \(urls.count) · \(pct)%\n"+urls[index].lastPathComponent
+                        self.detail=ids.compactMap{self.results[$0]}.joined(separator:"\n\n")
+                    }
+                },completed:{index,file in
+                    if let file{
+                        sent+=1
+                        DispatchQueue.main.async{PhoneLog.record(file.name,file.bytes,"Sent")}
+                    }else{failed.append(urls[index].lastPathComponent)}
+                })
+                var summary=name+" · \(sent) of \(urls.count) sent"
+                if !failed.isEmpty{summary+="\nDeclined or interrupted · "+failed.joined(separator:", ")}
+                let result=summary
+                DispatchQueue.main.async{
+                    guard self.current===session else{return}
+                    self.group[id]=nil;self.results[id]=result
+                    self.detail=ids.compactMap{self.results[$0]}.joined(separator:"\n\n")
+                }
             }
         }
-        detail=results.map{$0.key+" · "+$0.value}.joined(separator:"\n")
         queue.notify(queue:.main){
-            ImportFiles.releaseCopies([url])
+            ImportFiles.releaseCopies(urls)
             self.end(session,"Transfer results",self.detail)
         }
-    }
-    private func mark(_ session:PhonePipe,_ name:String,_ status:String){
-        guard current===session else{return}
-        results[name]=status
-        detail=results.map{$0.key+" · "+$0.value}.joined(separator:"\n")
     }
     func receive(_ code:String,accepted:(PhonePipe,String,PhoneFile)?=nil){
         let initial=begin("Connecting")

@@ -285,7 +285,7 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
         }
         if let p=event.body as? [String:Any],let op=p["transfer"] as? String {
             switch op {
-            case "pick": picker.begin(multiple:true){[weak self] files in self?.picked(files)}
+            case "pick": picker.begin{[weak self] files in self?.picked(files)}
             case "stop": transfer.stop()
             case "run":
                 guard let token=p["token"] as? String else{return}

@@ -12,14 +12,13 @@ import UniformTypeIdentifiers
     @Published var source:Source?
     @Published var preparing=false
     @Published var error=""
-    private(set) var multiple=false
     private var selection:(([URL])->Void)?
     private var request=UUID()
     private static let folder=FileManager.default.temporaryDirectory.appendingPathComponent("OmniLink-Picks",isDirectory:true)
     init(){try? FileManager.default.removeItem(at:Self.folder)}
-    func begin(multiple:Bool,selected:@escaping([URL])->Void){
+    func begin(selected:@escaping([URL])->Void){
         guard !preparing,source==nil else{return}
-        self.multiple=multiple;selection=selected;choose=true;request=UUID()
+        selection=selected;choose=true;request=UUID()
     }
     func reset(){
         request=UUID();selection=nil;preparing=false;choose=false;source=nil
@@ -73,14 +72,15 @@ import UniformTypeIdentifiers
                                 let dest=dir.appendingPathComponent(url.lastPathComponent)
                                 try FileManager.default.copyItem(at:url,to:dest)
                                 continuation.resume(returning:dest)
-                            } catch {continuation.resume(throwing:error)}
+                            } catch {try? FileManager.default.removeItem(at:dir);continuation.resume(throwing:error)}
                         }
                     }
-                    guard request==id else {return}
                     urls.append(copy)
+                    guard request==id else {Self.releaseCopies(urls);return}
                 }
                 finish(urls)
             } catch {
+                Self.releaseCopies(urls)
                 guard request==id else{return}
                 finish([]);self.error="Could not load the selected media. Check iCloud access and free space."
             }
@@ -107,11 +107,12 @@ struct NativePicker:UIViewControllerRepresentable {
     func makeUIViewController(context:Context)->UIViewController{
         if source == .files {
             let view=UIDocumentPickerViewController(forOpeningContentTypes:[.item,.data,.content],asCopy:true)
-            view.allowsMultipleSelection=picker.multiple
+            view.allowsMultipleSelection=true
             view.delegate=context.coordinator;return view
         }
         var settings=PHPickerConfiguration()
-        settings.selectionLimit=picker.multiple ? 0 : 1
+        settings.selectionLimit=0
+        settings.selection = .ordered
         settings.filter = .any(of:[.images,.videos])
         settings.preferredAssetRepresentationMode = .current
         let view=PHPickerViewController(configuration:settings)

@@ -350,13 +350,14 @@ import Darwin
 
 struct NearbyPicker:View {
     @EnvironmentObject var nearby:Nearby
-    let url:URL
+    let urls:[URL]
+    @State private var review=false
     let send:([Destination])->Void
     let cancel:()->Void
     @State private var recipients:Recipients
 
-    init(url:URL,initial:Recipients,send:@escaping([Destination])->Void,cancel:@escaping()->Void){
-        self.url=url;self.send=send;self.cancel=cancel
+    init(urls:[URL],initial:Recipients,send:@escaping([Destination])->Void,cancel:@escaping()->Void){
+        self.urls=urls;self.send=send;self.cancel=cancel
         _recipients=State(initialValue:initial)
     }
     private func refresh(){
@@ -373,7 +374,24 @@ struct NearbyPicker:View {
                 Spacer()
                 Button("Refresh",systemImage:"arrow.clockwise"){refresh()}.labelStyle(.iconOnly)
             }
-            Text(url.lastPathComponent).lineLimit(2).font(.subheadline)
+            if urls.count==1{
+                Text(urls[0].lastPathComponent).lineLimit(2).font(.subheadline)
+            }else{
+                Button{review=true}label:{
+                    Label(String(urls.count)+" files selected",systemImage:"doc.on.doc")
+                    Image(systemName:"chevron.right").font(.caption)
+                }.font(.subheadline.weight(.semibold))
+                .sheet(isPresented:$review){
+                    NavigationStack{
+                        List(urls.indices,id:\.self){index in
+                            Label(urls[index].lastPathComponent,systemImage:"doc")
+                        }
+                        .navigationTitle(String(urls.count)+" files")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar{Button("Done"){review=false}}
+                    }.presentationDetents([.medium,.large])
+                }
+            }
             Text("You appear as "+Nearby.alias).foregroundStyle(.secondary).font(.footnote)
             if recipients.rows.isEmpty {
                 ProgressView().padding(.top,8)
@@ -389,7 +407,7 @@ struct NearbyPicker:View {
                 if !current.isEmpty{send(current)}else{refresh()}
             }.buttonStyle(.glassProminent).disabled(targets.isEmpty)
             HStack{
-                Button("Phone QR"){send([])}
+                Button(urls.count>1 ? "QR per file" : "Phone QR"){send([])}
                 Spacer()
                 Button("Cancel",action:cancel)
             }.buttonStyle(.glass)
