@@ -48,10 +48,20 @@ struct PhoneHome: View {
         .alert("OmniLink",isPresented:Binding(get:{!problem.isEmpty},set:{if !$0 {problem=""}})){
             Button("OK"){problem=""}
         } message:{Text(problem)}
-        .alert("Send this file?",isPresented:Binding(get:{chosen != nil},set:{if !$0 {chosen=nil}}),presenting:chosen){url in
-            Button("Send file"){transfer.send(url)}
-            Button("Cancel",role:.cancel){ImportFiles.releaseCopies([url])}
-        }message:{url in Text(url.lastPathComponent)}
+        .overlay {
+            if let url=chosen {
+                ZStack {
+                    Color.black.opacity(0.28).ignoresSafeArea()
+                    VStack(spacing:18){
+                        Image(systemName:"doc.fill").font(.largeTitle).foregroundStyle(.blue)
+                        Text("Selected file").font(.headline)
+                        Text(url.lastPathComponent).multilineTextAlignment(.center).lineLimit(4)
+                        Button("Send file"){chosen=nil;transfer.send(url)}.buttonStyle(.glassProminent).controlSize(.large)
+                        Button("Cancel"){chosen=nil;ImportFiles.releaseCopies([url])}.buttonStyle(.glass)
+                    }.padding(28).frame(maxWidth:400).background(.regularMaterial,in:.rect(cornerRadius:28)).padding()
+                }
+            }
+        }
         .sheet(isPresented:$scanning){
             ZStack(alignment:.bottom){
                 PairScanner(prefix:"omnilink://send/") { code in

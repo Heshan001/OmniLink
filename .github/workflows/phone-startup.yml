@@ -126,7 +126,7 @@ jobs:
           codesign --sign - OmniLink.app
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" OmniLink.app
-          xcrun simctl launch "$id" app.omnilink.local
+          xcrun simctl launch "$id" app.omnilink.local -direct.dark YES
           sleep 20
           xcrun simctl io "$id" screenshot ios.png
       - uses: actions/upload-artifact@v4
