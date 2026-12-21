@@ -88,6 +88,15 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: bash tests/phones.sh
+      - name: Render the SwiftUI recipient view at two phone widths
+        run: |
+          xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macosx14.0" ios/Recipients.swift ios/RecipientRows.swift tests/RecipientLayout.swift -o "$RUNNER_TEMP/render-recipients"
+          "$RUNNER_TEMP/render-recipients"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recipient-layout
+          path: recipients-*.png
+          retention-days: 3
   ios:
     if: inputs.platform == 'all' || inputs.platform == 'mobile' || inputs.platform == 'ios'
     runs-on: ${{ inputs.mac_runner }}
