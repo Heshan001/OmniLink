@@ -119,7 +119,7 @@ public class Transfer extends Service {
             HttpsURLConnection c=(HttpsURLConnection)new URL(base+route).openConnection();
             try{
                 c.setSSLSocketFactory(tls);c.setInstanceFollowRedirects(false);c.setRequestMethod("POST");
-                c.setConnectTimeout(10000);c.setReadTimeout(35000);
+                c.setConnectTimeout(10000);c.setReadTimeout("start".equals(route)?125000:35000);
                 c.setRequestProperty("Authorization","Bearer "+token);c.setRequestProperty("X-Omni","1");
                 if(sha!=null)c.setRequestProperty("X-Digest",sha);
                 c.setDoOutput(true);c.setFixedLengthStreamingMode(data.length);
@@ -168,6 +168,7 @@ public class Transfer extends Service {
         boolean receive=download!=null;
         JSONObject p=receive?new JSONObject().put("id",download):details(this,uri);
         if(!receive)p.put("bytes",p.getLong("size")).put("to",to);
+        if(!receive)progress(p.getString("name"),0,p.getLong("size"),0,1,"Waiting for PC approval");
         JSONObject info=json(receive?"info":"start",p);
         String id=info.getString("id"),name=info.getString("name");
         long size=info.getLong("bytes");int block=info.getInt("block");

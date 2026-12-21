@@ -402,6 +402,7 @@ public class Main extends Activity {
           .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,p.optString("name","File")),42);
     }
     private class Exports {
+        @JavascriptInterface public String nearbyAlias(){return Nearby.alias(Main.this);}
         @JavascriptInterface public String version(){return MobileUpdate.version(Main.this);}
         @JavascriptInterface public boolean dark(){return getSharedPreferences("phone-overview",0).getBoolean("dark",false);}
         @JavascriptInterface public void appearance(boolean dark){runOnUiThread(()->Main.this.appearance(dark));}

@@ -96,6 +96,7 @@ private final class QuickSend: @unchecked Sendable {
     }
     func request(_ route:String,_ body:Data,_ sha:String?=nil) async throws ->(Data,HTTPURLResponse){
         var q=URLRequest(url:URL(string:base+route)!)
+        if route=="start"{q.timeoutInterval=125}
         q.httpMethod="POST";q.httpBody=body
         q.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")
         q.setValue("1",forHTTPHeaderField:"X-Omni")
@@ -137,6 +138,7 @@ private final class QuickSend: @unchecked Sendable {
             let attrs=try url.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])
             guard let bytes=attrs.fileSize else{throw Problem("Cannot read the selected file.")}
             stamp=attrs.contentModificationDate
+            await progress(url.lastPathComponent,0,bytes,0,1,"Waiting for PC approval")
             info=try await json("start",["name":url.lastPathComponent,"bytes":bytes,"to":to,"stamp":String(stamp?.timeIntervalSince1970 ?? 0)])
         }else{info=try await json("info",["id":download ?? ""])}
         guard let id=info["id"] as? String,id.range(of:"^[a-zA-Z0-9_-]{32}$",options:.regularExpression) != nil,

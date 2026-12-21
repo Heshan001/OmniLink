@@ -94,12 +94,12 @@ struct PhoneHome: View {
         }
         Text(transfer.detail).multilineTextAlignment(.center).foregroundStyle(.secondary)
         if transfer.waiting {
-            Button("Save to Files"){transfer.approve()}.buttonStyle(.glassProminent).controlSize(.large)
+            Button("Accept"){transfer.approve()}.buttonStyle(.glassProminent).controlSize(.large)
         }
         if transfer.savedURL != nil {
             Button("Share or open",systemImage:"square.and.arrow.up"){sharing=true}.buttonStyle(.glassProminent)
         }
-        Button(transfer.finished ? "Done":"Cancel"){transfer.stop()}.buttonStyle(.glass).controlSize(.large)
+        Button(transfer.finished ? "Done":transfer.waiting ? "Decline":"Cancel"){transfer.stop()}.buttonStyle(.glass).controlSize(.large)
     }
 }
 
@@ -253,8 +253,8 @@ struct PhoneHome: View {
                 if let free=try docs.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,Int64(free)<file.bytes {throw PipeError.file}
                 DispatchQueue.main.async {
                     guard self.current===pipe else {return}
-                    self.waiting=true;self.title=accepted.map{"From "+$0.1} ?? "Incoming file"
-                    self.detail=file.name+"\n"+ByteCountFormatter.string(fromByteCount:file.bytes,countStyle:.file)+"\nOnly accept files you recognize."
+                    self.waiting=true;self.title="From "+(accepted?.1 ?? String(code.dropFirst("omnilink://send/".count).prefix(while:{$0 != "/"})))
+                    self.detail=file.name+"\n"+ByteCountFormatter.string(fromByteCount:file.bytes,countStyle:.file)+"\nAccept to save in Files → On My iPhone → OmniLink."
                 }
                 guard gate.wait(timeout:.now()+110) == .success else {throw PipeError.expired}
                 let temporary=manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -268,8 +268,8 @@ struct PhoneHome: View {
                 let target=docs.appendingPathComponent(safeName)
                 let final=manager.fileExists(atPath:target.path) ? docs.appendingPathComponent(String(UUID().uuidString.prefix(6))+"-"+safeName) : target
                 try manager.moveItem(at:temporary,to:final)
-                try? pipe.saved()
                 DispatchQueue.main.async {PhoneLog.record(final.lastPathComponent,file.bytes,"Received");self.end(pipe,"File received","Files → On My iPhone → OmniLink\n"+final.lastPathComponent,final)}
+                try? pipe.saved()
             }catch {self.failure(pipe,error)}
         }
     }

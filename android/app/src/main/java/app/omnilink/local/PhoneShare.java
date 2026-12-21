@@ -87,16 +87,18 @@ final class PhoneShare {
         }
     }
     private void receive(String code)throws Exception{
-        receive(pipe.connect(code));
+        var file=pipe.connect(code);
+        pipe.sender=Uri.parse(code).getPathSegments().get(0);
+        receive(file);
     }
     private void receive(PhonePipe.FileInfo file)throws Exception{
         if(file.bytes>Environment.getExternalStorageDirectory().getUsableSpace()){
             finish("Not enough space","Free up storage and try again.");return;
         }
         update(()->{
-            prompt=new AlertDialog.Builder(app).setTitle("Save to Downloads?")
-                .setMessage((pipe.sender==null?"":"From "+pipe.sender+"\n")+file.name+"\n"+Formatter.formatFileSize(app,file.bytes)+"\n\nOnly accept files you recognize.")
-                .setPositiveButton("Save",(d,n)->{approved=true;consent.countDown();})
+            prompt=new AlertDialog.Builder(app).setTitle("Incoming file")
+                .setMessage((pipe.sender==null?"":"From "+pipe.sender+"\n")+file.name+"\n"+Formatter.formatFileSize(app,file.bytes)+"\n\nAccept to save to Downloads → OmniLink.")
+                .setPositiveButton("Accept",(d,n)->{approved=true;consent.countDown();})
                 .setNegativeButton("Decline",(d,n)->consent.countDown())
                 .setOnCancelListener(d->consent.countDown()).show();
         });
@@ -119,9 +121,9 @@ final class PhoneShare {
             if(resolver.update(dest,row,null,null)!=1)throw new IOException();
             saved=true;
         }finally{if(!saved)resolver.delete(dest,null,null);}
-        try{pipe.saved();}catch(Exception ignored){}
         Dashboard.record(app,file,"Received");
         finish("File received","Saved in Downloads → OmniLink\n"+file.name);
+        try{pipe.saved();}catch(Exception ignored){}
     }
     private void finish(String title,String message){
         update(()->{

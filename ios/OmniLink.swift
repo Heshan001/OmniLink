@@ -244,7 +244,7 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
         let identity=UserDefaults.standard.string(forKey:key) ?? UUID().uuidString
         UserDefaults.standard.set(identity,forKey:key)
         let dark=UserDefaults.standard.bool(forKey:"direct.dark")
-        config.userContentController.addUserScript(WKUserScript(source:"window.omniVersion='\(BuildInfo.version)';window.omniDark=\(dark);window.omniDevice='\(identity)'",injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        config.userContentController.addUserScript(WKUserScript(source:"window.omniAlias='\(Nearby.alias)';window.omniVersion='\(BuildInfo.version)';window.omniDark=\(dark);window.omniDevice='\(identity)'",injectionTime:.atDocumentStart,forMainFrameOnly:true))
         config.userContentController.add(self,name:"omni")
         let view=WKWebView(frame:.zero,configuration:config)
         view.navigationDelegate=self
@@ -345,9 +345,9 @@ struct IncomingSheet:View {
         VStack(spacing:22){
             Image(systemName:"arrow.down.doc.fill").font(.largeTitle).foregroundStyle(.blue)
             Text(share.title).font(.title2.bold())
-            Text(share.detail).multilineTextAlignment(.center)
+            ScrollView{Text(share.detail).multilineTextAlignment(.center).frame(maxWidth:.infinity)}.frame(maxHeight:160)
             if let value=share.fraction {ProgressView(value:value)}
-            if share.waiting{Button("Save to Files"){share.approve()}.buttonStyle(.glassProminent)}
+            if share.waiting{Button("Accept"){share.approve()}.buttonStyle(.glassProminent)}
             Button(share.finished ? "Done":share.waiting ? "Decline":"Cancel"){share.stop();dismiss()}.buttonStyle(.glass)
         }.padding(24).presentationDetents([.medium,.large])
     }
