@@ -83,6 +83,12 @@ struct Destination:Identifiable {
         guard browser===self.browser else{return}
         pending.removeValue(forKey:service.name)?.stop();devices.removeAll{$0.id==service.name}
     }
+    func netService(_ sender:NetService,didNotResolve errorDict:[String:NSNumber]){
+        DispatchQueue.main.asyncAfter(deadline:.now()+5){[weak self,weak sender] in
+            guard let self,let sender,self.pending[sender.name]===sender else{return}
+            sender.resolve(withTimeout:8)
+        }
+    }
     func netServiceDidResolveAddress(_ sender:NetService){
         guard pending[sender.name]===sender,let port=UInt16(exactly:sender.port),port>=1024 else{return}
         for data in sender.addresses ?? [] where data.count>=MemoryLayout<sockaddr_in>.size {

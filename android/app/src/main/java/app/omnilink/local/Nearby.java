@@ -113,7 +113,14 @@ final class Nearby {
         var next=queue.remove();
         try{
             nsd.resolveService(next,new NsdManager.ResolveListener(){
-                public void onResolveFailed(NsdServiceInfo s,int n){ui.post(()->{resolving=false;resolve();});}
+                public void onResolveFailed(NsdServiceInfo s,int n){
+                    ui.post(()->{
+                        resolving=false;resolve();
+                        ui.postDelayed(()->{
+                            if(active&&found.get(next.getServiceName())==next){queue.add(next);resolve();}
+                        },5000);
+                    });
+                }
                 public void onServiceResolved(NsdServiceInfo s){
                     ui.post(()->{
                         resolving=false;

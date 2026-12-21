@@ -657,3 +657,41 @@ test('Desk Link discovery only advertises while waiting and filters local, forei
  assert.deepEqual(d.nearby(),['192.168.1.8']);
  d.stop();assert.deepEqual(d.nearby(),[]);
 });
+import {keys as nearbyKeys,receive as nearbyReceive,transmit} from './windows/nearby.mjs';
+
+test('Nearby sends concurrently to two PCs, requires approval, and checks the selected identity',async t=>{
+ const net=await import('node:net');
+ const data=Buffer.alloc(1024*1024+123,7);
+ const file={bytes:data.length,name:'hello 🌍.txt'};
+ async function deliver(allow,wrong=false){
+  const identity=nearbyKeys(),received=[];
+  const server=net.createServer();
+  t.after(()=>server.close());
+  let offered=false,saved=false;
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const result=new Promise(resolve=>server.once('connection',s=>nearbyReceive(s,identity,async info=>{
+   assert.deepEqual(info,{...file,sender:'Mint-Fox-123456'});offered=true;return allow;
+  },async(info,parts)=>{
+   saved=true;
+   for await(const part of parts)received.push(part);
+  }).then(()=>resolve(true),()=>resolve(false))));
+  const send=transmit({ip:'127.0.0.1',port:server.address().port,tag:wrong?'0'.repeat(32):identity.tag},'Mint-Fox-123456',file,[data]);
+  if(allow&&!wrong)await send;
+  else await assert.rejects(send);
+  assert.equal(await result,allow&&!wrong);
+  assert.equal(offered,!wrong);
+  assert.equal(saved,allow&&!wrong);
+  if(saved)assert.deepEqual(Buffer.concat(received),data);
+ }
+ await Promise.all([deliver(true),deliver(true),deliver(false),deliver(true,true)]);
+});
+test('Nearby consent and browsing belong only to the PC owner',async t=>{
+ const {req,app,join}=await fixture(t);
+ const {token}=await join('Guest');
+ const {near}=await req('state');
+ assert.match(near.alias,/^[A-Za-z]+-[A-Za-z]+-[A-F0-9]{6}$/);
+ assert.equal((await req('state',token)).near,undefined);
+ await req('near/reply',token,{allow:true},403);
+ await req('near/send?tag=fake&name=test',token,Buffer.from('xx'),403);
+ await req('near/send?tag=fake&name=test',app.admin,Buffer.from('xx'),409);
+});

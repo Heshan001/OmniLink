@@ -17,13 +17,13 @@ const title=(name,extra='')=>`<div class="title"><h2>${name}</h2>${extra}</div>`
 const row=(i,name,detail,action,color='')=>`<button class="row" data-a="${action}">${tile(i,color)}<div><strong>${name}</strong><small>${detail}</small></div>${icon('right',17)}</button>`;
 const quick=(a,name,i,color)=>button(a,tile(i,color)+name,null,'glass quick');
 const pair=()=>button('pair','Connect to PC','plus','btn primary');
-const actions=()=>`<div class="flex">${button('send','Send file','send','btn primary')}${button('receive','Receive','down')}</div>`;
+const actions=()=>`<div class="flex">${button('send','Send file','send','btn primary')}${button('waiting','Receive','down')}</div>`;
 const path=()=>state.ios?'Files → On My iPhone → OmniLink':'Downloads → OmniLink';
 const device=()=>row('phone',esc(state.name),'This phone · '+esc(state.os),'info','teal');
 const pc=()=>row('display','Windows PC','Connect to PC','pair');
 function historyList(short){
   const entries=state.history.map((x,i)=>({...x,i})).filter(x=>short||filter==='All'||x.direction===filter);
-  if(!entries.length)return `<div class="row empty">${tile('folder','violet')}<div><strong>${short||filter==='All'?'No transfers yet':'No '+filter.toLowerCase()+' files'}</strong><p>${state.remember?'Completed phone transfers appear here.':'Transfer history is off in Settings.'}</p></div></div>`;
+  if(!entries.length)return `<div class="row empty">${tile('folder','violet')}<div><strong>${short||filter==='All'?'No transfers yet':'No '+filter.toLowerCase()+' files'}</strong><p>${state.remember?'Completed transfers appear here.':'Transfer history is off in Settings.'}</p></div></div>`;
   return entries.slice(0,short?3:20).map(x=>{
     const sent=x.direction==='Sent';
     const date=new Date(x.time).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -53,6 +53,8 @@ function activity(){
 function content(){
   switch(page){
   case 'home':return homePanel();
+  case 'waiting':return `<section class="glass panel"><h2>${esc(state.name)}</h2><p>Keep OmniLink open. On the sending device, choose this name under Send nearby. Check the sender and file before you approve the request.</p><p>Files go to ${path()}.</p>${button('home','Back to Overview','home','btn primary')}</section>
+    <section class="glass panel"><h2>Have a phone QR code?</h2><p>Use this only if the sender chose Phone QR.</p>${button('receive','Scan phone QR','qr')}</section>`;
   case 'transfer':return `<section class="glass panel"><h2>QuickSend</h2><p>Choose a file, then select nearby phones and PCs. No pairing needed.</p>${actions()}</section>
     <div class="segment">${['All','Sent','Received'].map(f=>button('filter:'+f,f,null,filter===f?'selected':'')).join('')}</div>
     <section class="glass files">${title('Transfer history')}${historyList(false)}</section>
@@ -75,7 +77,7 @@ function content(){
     <section class="glass">${row('phone','My phone','System and storage','info','teal')}${row('grid','How to share','Phones and Windows','guide')}</section>
     <section class="glass">${row('refresh','Check for updates','OmniLink Mobile · v'+esc(state.version),'updates')}</section>`;
   case 'guide':return `<section class="glass"><details open><summary>Send to nearby devices</summary><p>Open OmniLink on the same private Wi-Fi. Tap Send file, choose a file and select one or more devices. Check the names before you send. Keep the apps open. For older phones use Phone QR.</p></details>
-    <details><summary>Receive a file</summary><p>Approve the incoming request. For a phone QR code, tap Receive and scan it. Check the name and size before saving. Find the file in ${path()}.</p></details>
+    <details><summary>Receive a file</summary><p>Approve the incoming request. For a phone QR code, tap Receive → Scan phone QR. Check the name and size before saving. Find the file in ${path()}.</p></details>
     <details><summary>Pair a Windows PC</summary><p>Open Pair device on Windows. On your phone choose Pair PC and scan the computer’s QR code. Check the matching digits before approving.</p></details>
     <details><summary>Connection trouble</summary><p>Use the same Wi-Fi, allow camera and local network access, and try a new code. Guest networks may isolate devices.</p></details></section>${actions()}`;
   }
@@ -83,7 +85,7 @@ function content(){
 function render(){
   document.documentElement.classList.toggle('dark',!!state.dark);
   $('#tools').innerHTML=`<button class="round" aria-label="Change theme" data-a="theme">${icon(state.dark?'sun':'moon',18)}</button>`+button('pair','Pair PC','plus','btn primary');
-  const label=tabs[page]?.[0]||(page==='info'?'My phone':'How to share');
+  const label=tabs[page]?.[0]||(page==='waiting'?'Receive':page==='info'?'My phone':'How to share');
   $('main').innerHTML=`<h1>${label}</h1>`+content();
   $('nav').innerHTML=Object.entries(tabs).map(([id,[title,i]])=>`<button data-a="${id}" ${page===id?'aria-current="page"':''}>${icon(i,21)}${title}</button>`).join('');
 }
@@ -99,7 +101,7 @@ document.addEventListener('click',e=>{
   else if(a.startsWith('filter:')){filter=a.slice(7);expanded=-1;render()}
   else if(a.startsWith('file:')){const id=Number(a.slice(5));expanded=expanded===id?-1:id;render()}
   else if(a==='clear'||a==='cancel'){clearing=a==='clear';render()}
-  else if(a in tabs||['guide','info'].includes(a)){filter='All';go(a)}
+  else if(a in tabs||['guide','info','waiting'].includes(a)){filter='All';go(a)}
   else {clearing=false;send(a)}
 });
 send('refresh');

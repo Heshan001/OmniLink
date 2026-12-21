@@ -141,8 +141,9 @@ function renderNearby(){
  const list=$('#nearby');
  if(list){
   const picks=new Set([...list.querySelectorAll(':checked')].map(el=>el.value));
-  if(list.dataset.ids!==JSON.stringify(peers)){
-   list.dataset.ids=JSON.stringify(peers);
+  const stable=JSON.stringify(peers.map(({name,tag,ip})=>[name,tag,ip]));
+  if(list.dataset.ids!==stable){
+   list.dataset.ids=stable;
    list.innerHTML=peers.map(d=>'<label class="option"><input type="checkbox" name="peer" value="'+d.tag+'" '+(picks.has(d.tag)||list.dataset.preset===d.tag?'checked':'')+'>'+I(d.kind==='Windows'?'display':'phone')+'<b>'+t(d.name)+'</b><small>'+t(d.kind)+' · '+t(d.ip)+'</small></label>').join('')||idle;
    delete list.dataset.preset;
   }
@@ -211,7 +212,7 @@ function render(){
  case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+
   (state.canUpdate?panel(h('Software updates')+row('refresh','OmniLink '+t(state.version),'Windows x64 · GitHub Releases',btn('updates','Check for updates','refresh','primary'))):'')+
   (mobileUpdates?panel(h('Software updates')+row('refresh','Mobile '+t(mobileVersion),'Windows host '+t(state.version),btn('phoneUpdate','Check for updates','refresh','primary'))):'')+
-  panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+floating()+row('vault',state.owner?'OmniLink '+t(state.version):'OmniLink Mobile'+(mobileVersion?' '+t(mobileVersion):''),'Open source · MIT · Local sharing',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
+  panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for paired transfers',btn('target','Choose'))+floating()+row('vault',state.owner?'OmniLink '+t(state.version):'OmniLink Mobile'+(mobileVersion?' '+t(mobileVersion):''),'Open source · MIT · Local sharing',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
  case 'more':body.innerHTML=panel(h('Tools')+[...(state.owner?['desk']:[]),'work','auto','settings'].map(nav).join(''));break;
  }
  last=JSON.stringify([page==='transfer'?state.partial:null,state.files,state.devices,state.layouts,state.rules]);
@@ -324,6 +325,7 @@ async function refresh(force=false){
   const request=state.pending[0];
   $('#alert').innerHTML=request?`<div class="approval glass"><div><b>${t(request.name)} · ${request.pin}</b><p>Match the code. Allow file access and PC controls only for your own device.</p></div>${btn('deny:'+request.id,'Deny')+btn('approve:'+request.id,'Allow','','primary')}</div>`:'';
   const offer=state.near?.requests[0];
+  if(offer&&modal.open&&$('#nearby')&&!files.length)modal.close();
   if(offer)$('#alert').innerHTML='<div class="approval glass"><div><b>'+t(offer.sender)+' wants to send '+t(offer.name)+'</b><p>'+fmt(offer.bytes)+' · Accept only expected files. Save in Transfers.</p></div>'+btn('rejectFile:'+offer.id,'Decline')+btn('acceptFile:'+offer.id,'Accept','','primary')+'</div>';
   if(request&&modal.open&&$('#qr'))modal.close();
  }catch(e){if(e.status===401){sessionStorage.removeItem('key');token=null;landing('Pair this device again from your PC.')}else if(!offline){offline=true;notice('Host unavailable. Reconnecting…')}}finally{waiting=false}
@@ -398,7 +400,7 @@ function chooseFiles(vault=false,preset='',dropped=[],compat=false,legacy=false)
  const recipient=preset||localStorage.target;
  const pick=targets.find(d=>d.id===recipient)||targets[0];
  const pickFile=useNative?`<button class="pick wide" data-a="nativePick">${I('drop',26)}<span id="selection">Choose files</span></button>`:`<label class="pick">${I(vault?'vault':'drop',26)}<span id="selection">Choose files</span><input type="file" id="upload" multiple></label>`;
- sheet(vault?'Protect a file':'Send files',`${pickFile}
+ sheet(vault?'Protect a file':'Send files',`${!state.owner&&!vault?'<p>Sending to your paired PC. For nearby devices, use Send file on your phone’s Overview.</p>':''}${pickFile}
  ${vault?'<small>Keep OmniLink open for encrypted transfers.</small>':'<small id="transferHint"></small>'}
  ${useNative?btn('compat','Use compatibility mode','','text'):compat?'<p>Keep OmniLink open in this mode.</p>':''}
  ${vault?'<label>Passphrase<input type="password" autocomplete="new-password" id="pass" placeholder="12 characters minimum"></label><label>Confirm passphrase<input type="password" autocomplete="new-password" id="repeat"></label><p>Save your passphrase separately. Lost passphrases cannot be recovered. File names are visible.</p>':
