@@ -834,3 +834,24 @@ test('Nearby directory shares only current same-subnet Windows endpoints with a 
  const many=Array.from({length:60},(_,i)=>({...pc,ip:'192.168.1.'+(i+25)}));
  assert.equal(directory(own,many,adapters,remote,true,500).split('\n').length,13);
 });
+test('Windows waits for the advertised iPhone identity and never offers a file to an unrelated endpoint',async t=>{
+ const {returnLink}=await import('./windows/nearby.mjs');
+ const {once}=await import('node:events');
+ const net=await import('node:net');
+ const pc=nearbyKeys(),phone=nearbyKeys();
+ const server=net.createServer();
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(()=>server.close());
+ const accepted=once(server,'connection');
+ const outbound=net.createConnection({host:'127.0.0.1',port:server.address().port});
+ let approval=false;
+ const check=assert.rejects(returnLink(outbound,pc,phone.tag,'Desktop-W-'+pc.tag,50000,()=>{approval=true},()=>{}));
+ const [socket]=await accepted;
+ const bytes=[];
+ socket.on('data',data=>bytes.push(data));
+ const closed=once(socket,'close');
+ socket.write(nearbyKeys().key);
+ await check;await closed;
+ assert.equal(bytes.length,0);
+ assert.equal(approval,false);
+});
