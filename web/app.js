@@ -125,9 +125,20 @@ function showAvailable(){
  sheet('OmniLink '+t(info.version)+' available','<p>Windows · '+fmt(info.size)+'</p><p>Restart OmniLink to install the update. Finish active transfers first.</p>'+
     btn('installUpdate:'+info.version,'Download and restart','refresh','primary wide')+btn('close','Later','','soft wide'));
 }
+let watching=false;
+async function watchPresence(){
+ if(watching||!state?.owner||!state.live||!token)return;
+ watching=true;
+ try{
+  const reader=(await api('near/watch',{},true)).getReader();
+  while(!(await reader.read()).done){}
+ }catch{}finally{
+  setTimeout(()=>{watching=false;watchPresence()},3500);
+ }
+}
 function nearbyPanel(){
  if(!state.owner)return '';
- return '<section class="glass panel">'+h('Nearby devices',btn('send','Send nearby','send','text'))+
+ return '<section class="glass panel">'+h('Nearby devices',btn('rescan','Refresh','refresh','text'))+
   '<p>Your name · <b>'+t(state.near?.alias)+'</b></p><div id="around"></div><small id="recentNearby"></small></section>';
 }
 const inboxDialog=$('#incoming'),receiving=$('#receiving');
@@ -165,7 +176,12 @@ function renderNearby(){
  const peers=model.peers;
  const idle='<p>Looking for devices… Open OmniLink on the same private Wi-Fi or Ethernet network.</p>';
  const rows=peers.map(d=>'<div class="devicebar">'+tile(d.kind==='Windows'?'display':'phone','teal')+'<div><b>'+t(d.name)+'</b><small>'+t(d.kind)+' · '+t(d.ip)+'</small></div>'+btn('near:'+d.tag,'Send','send','soft')+'</div>').join('');
- if($('#around'))$('#around').innerHTML=rows||idle;
+ const around=$('#around');
+ if(around&&around.dataset.rows!==(rows||idle)){
+  around.innerHTML=rows||idle;
+  around.dataset.rows=rows||idle;
+ }
+ if($('#nearCount'))$('#nearCount').textContent=peers.length+' nearby';
  if($('#recentNearby'))$('#recentNearby').textContent=model.history[0]||'';
  const list=$('#nearby');
  if(list){
@@ -220,7 +236,7 @@ function home(){
  <div class="heroactions">${btn('send','Send files','send','primary')}${btn('go:remote','Remote','remote','clear')}</div></div></section>
  ${h('Quick actions')}<div class="shortcuts">${quick('link','Open link','link','blue')+quick('capture','Save positions','work','violet')+quick('hide','Hide windows','eye','teal')+quick('lock','Lock PC','lock','orange')}</div>
  <div class="columns"><section class="glass panel">${h('Recent transfers',btn('go:transfer','View all','right','text end'))}${list(false,3)}</section>
- <section class="glass panel">${h('Devices','<span class="counter">'+cnt+' online</span>')}${devices()}</section></div>
+ ${state.owner?nearbyPanel():'<section class="glass panel">'+h('Devices')+devices()+'</section>'}</div>
  <section class="glass panel stats">${h('PC activity','<small>'+state.ramGB+' GB RAM</small>')}<div id="meters">${metrics()}</div><div class="flex activity">${btn('tasks','Task manager','grid')+btn('trim','Free up RAM','cpu')}</div></section>`
 }
 function render(){
@@ -350,7 +366,7 @@ async function refresh(force=false){
    api('update',{op:'check'}).then(info=>{if(info.phase==='available'){availableUpdate=info;showAvailable()}}).catch(()=>{});
   }
   showAvailable();
-  renderNearby();
+  watchPresence();renderNearby();
   const request=state.pending[0];
   $('#alert').innerHTML=request?`<div class="approval glass"><div><b>${t(request.name)} · ${request.pin}</b><p>Match the code. Allow file access and PC controls only for your own device.</p></div>${btn('deny:'+request.id,'Deny')+btn('approve:'+request.id,'Allow','','primary')}</div>`:'';
   if(state.owner)receiveRequests(state.near);
@@ -419,8 +435,9 @@ function chooseFiles(vault=false,preset='',dropped=[],compat=false){
   }
   useNative=false;files=[...dropped];
   sheet('Send nearby','<label class="pick">'+I('drop',26)+'<span id="selection">Drop files here or click to browse</span><input type="file" id="upload" multiple></label>'+
-   '<p>You appear as <b>'+t(state.near.alias)+'</b>. Choose one or more devices. Each recipient approves the file.</p><div id="nearby" data-preset="'+t(preset)+'"></div>'+
+   '<p>You appear as <b>'+t(state.near.alias)+'</b>. Each recipient approves the file.</p><div class="row"><b id="nearCount"></b>'+btn('rescan','Refresh','refresh','text')+'</div><div id="nearby" data-preset="'+t(preset)+'"></div>'+
    btn('sendNear','Send files','send','primary wide'));
+  api('near/refresh').catch(()=>{});
   if(files.length)selected(files);
   $('#upload').onchange=()=>selected([...$('#upload').files]);renderNearby();return;
  }
@@ -581,6 +598,11 @@ async function act(code){
    await refresh(true);
   }finally{responding=''}
   return;
+ }
+ if(a==='rescan'){
+  await api('near/refresh');
+  const label=$('#nearCount');if(label)label.textContent='Looking for devices…';else notice('Looking for nearby devices…');
+  setTimeout(()=>refresh(),600);return;
  }
  if(a==='near')return chooseFiles(false,x);
 

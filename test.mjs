@@ -762,3 +762,60 @@ test('Paired phone must wait before upload and finish only after automatic save'
   assert.equal(fs.existsSync(path.join(app.local,id)),false);
  }
 });
+import {presence} from './windows/presence.mjs';
+test('OmniLink presence repairs one-way discovery between a phone, desktop and laptop without inventing rows',async t=>{
+ const {EventEmitter}=await import('node:events');
+ let now=1_000_000;
+ const events=[],radios=new Map();
+ const subnet='192.168.12.';
+ function start(index,kind){
+  const ip=subnet+index,peers=new Map(),id='Mint-Otter-ABC00'+index+'-'+kind+'-'+String(index).repeat(32);
+  const udp=new EventEmitter();
+  Object.assign(udp,{bind(port,cb){radios.set(ip,udp);cb()},setBroadcast(){},close(){radios.delete(ip)},
+   send(data,port,target){events.push({data,port,target,from:ip})}});
+  const service=presence([{address:ip,netmask:'255.255.255.0'}],id,47000+index,peers,()=>udp,()=>now);
+  t.after(service.stop);
+  return {peers,service,id,ip,udp};
+ }
+ const pc=start(1,'W'),laptop=start(2,'W'),phone=start(3,'I');
+ // Suppress every broadcast. Only the laptop and phone know the first PC address.
+ function dispatch(){
+  let n=0;
+  while(events.length){
+   assert(++n<60,'announcement loop');
+   const packet=events.shift();
+   radios.get(packet.target)?.emit('message',packet.data,{address:packet.from,port:packet.port});
+  }
+ }
+ laptop.service.ask(pc.ip);phone.service.ask(pc.ip);dispatch();
+ for(const current of [pc,laptop,phone]){
+  assert.equal(current.peers.size,2);
+  assert(![...current.peers.values()].find(p=>p.ip===current.ip));
+ }
+ assert.deepEqual([...laptop.peers.values()].map(p=>p.kind).sort(),['Windows','iPhone']);
+ phone.udp.emit('message',Buffer.from('OL2 H 192.168.12.99'),{address:pc.ip,port:43783});
+ dispatch();
+ assert.equal(phone.peers.size,2);
+ phone.service.stop();dispatch();
+ assert.equal(laptop.peers.size,1);
+ now+=20000;pc.service.poll();
+ assert.equal(pc.peers.size,0);
+});
+test('Live presence ignores malformed, self and unrelated networks and merges repeated records',async t=>{
+ const {EventEmitter}=await import('node:events');
+ const peers=new Map(),out=[];
+ const socket=Object.assign(new EventEmitter(),{bind(p,f){f()},setBroadcast(){},close(){},send(data,port,target){out.push({data,port,target})}});
+ const id='Mint-Otter-123456-W-'+'1'.repeat(32),other='Sky-Panda-654321-A-'+'2'.repeat(32);
+ const s=presence([{address:'10.1.2.3',netmask:'255.255.255.0'},{address:'192.168.4.4',netmask:'255.255.255.0'}],id,42000,peers,()=>socket);
+ t.after(s.stop);
+ assert.deepEqual(out.map(p=>p.target),['10.1.2.255','192.168.4.255']);
+ const tell=(msg,ip='192.168.4.20')=>socket.emit('message',Buffer.from(msg),{port:43783,address:ip});
+ tell('OL2 Q '+other+' 40000','192.168.5.9');
+ tell('OL2 Q '+other+' 80');tell('OL2 Q '+id+' 40000');
+ tell('OL2 H 192.168.4.24');tell('OL2 Q not-an-id 5555');
+ assert.equal(out.length,2);assert.equal(peers.size,0);
+ tell('OL2 Q '+other+' 40000');tell('OL2 A '+other+' 40001');
+ assert.equal(out.length,3);assert.equal(peers.size,1);
+ assert.equal([...peers.values()][0].port,40001);
+ assert.equal([...peers.values()][0].kind,'Android');
+});

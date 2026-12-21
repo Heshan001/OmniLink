@@ -1,7 +1,7 @@
 import {downloadFolder,showInbox} from './windows/inbox.mjs';
 import {nearby,nickname} from './windows/nearby.mjs';
 import {deskLink} from './windows/desk.mjs';
-import {deskDiscovery,localNetwork} from './windows/network.mjs';
+import {deskDiscovery,localNetwork,localNetworks} from './windows/network.mjs';
 import {updater} from './windows/update.mjs';
 import {turbo} from './windows/turbo.mjs';
 import fs from 'node:fs';
@@ -88,7 +88,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
     let candidate;
     try{
       const adapter=network(),next=adapter?.address;
-      if(!loopbackTest)near.update(adapter,false);
+      if(!loopbackTest)near.update(localNetworks(os.networkInterfaces()),false);
       if(next&&next===ip&&lan?.listening){
         if(!loopbackTest)discovery.update(adapter,desk.status().phase);
         return;
@@ -221,6 +221,11 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
         streams++;
         res.once('close',()=>streams--);
       }
+      if(route==='/near/watch'||route==='/near/refresh'){
+        requireThat(owner,'PC only',403);
+        if(route==='/near/watch')return near.watch(res);
+        near.rescan();return reply({ok:true});
+      }
       if(route==='/near/folder'){
         requireThat(owner&&live&&!loopbackTest,'PC only',403);
         showInbox(inbox);return reply({ok:true});
@@ -268,7 +273,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       const visible=f=>f.from===user.id||f.to.includes(user.id);
       if(route.startsWith('/turbo/'))return await quick.handle({route,url,req,res,b,user,reply,visible});
       if(route==='/state'){
-        if(owner&&live&&!loopbackTest)near.update(network(),true);
+        if(owner&&live&&!loopbackTest)near.update(localNetworks(os.networkInterfaces()),true);
         if(owner&&ip&&!loopbackTest&&b.findPC===true&&desk.status().phase==='idle')discovery.look();
         if(!owner&&Number.isFinite(b.battery)&&b.battery>=0&&b.battery<=100)user.battery=Math.round(b.battery);
         if(!owner&&typeof b.alias==='string'&&/^[A-Za-z0-9-]{1,26}$/.test(b.alias))aliases.set(user.id,b.alias);

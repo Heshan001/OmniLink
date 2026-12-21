@@ -2,12 +2,15 @@ import dgram from 'node:dgram';
 import {isIPv4} from 'node:net';
 
 const privateIP=ip=>isIPv4(ip)&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
-export function localNetwork(interfaces){
+export function localNetwork(interfaces){return localNetworks(interfaces)[0]}
+export function localNetworks(interfaces){
  // Prefer a physical LAN when a VM or VPN interface is also present.
- return Object.entries(interfaces).flatMap(([name,items])=>(items||[])
+ const entries=Object.entries(interfaces).flatMap(([name,items])=>(items||[])
   .filter(i=>i.family==='IPv4'&&!i.internal&&privateIP(i.address))
   .map(i=>({...i,virtual:/virtual|vethernet|vmware|vbox|hyper-v|vpn|tunnel|docker|wsl|tailscale|wireguard/i.test(name)})))
-  .sort((a,b)=>Number(a.virtual)-Number(b.virtual))[0];
+  .sort((a,b)=>Number(a.virtual)-Number(b.virtual));
+ const physical=entries.filter(a=>!a.virtual);
+ return physical.length?physical:entries.slice(0,1);
 }
 const message=Buffer.from('OmniLink/1 desk-waiting');
 const group='239.255.43.81',port=43782;

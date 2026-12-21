@@ -1,3 +1,4 @@
+import {presence} from './presence.mjs';
 import net from 'node:net';
 import dgram from 'node:dgram';
 import crypto from 'node:crypto';
@@ -123,7 +124,7 @@ export async function receive(socket,identity,approve,save){
  }catch(e){socket.destroy();throw e}
 }
 
-export function discovery(adapter,instance,port,peers,create=dgram.createSocket){
+export function discovery(adapter,instance,port,peers,create=dgram.createSocket,onFound=()=>{}){
  const host='omni-'+instance.slice(-20)+'.local',full=instance+'.'+service;
  const udp=create({type:'udp4',reuseAddr:true});
  let timer,closed=false,last=0,ready=false;
@@ -157,7 +158,7 @@ export function discovery(adapter,instance,port,peers,create=dgram.createSocket)
     const key=rec.type==='PTR'?rec.data:rec.name;
     const m=pattern.exec(key);
     if(!m||key===full)continue;
-    if(!rec.ttl){if(peers.get(m[3])?.ip===r.address)peers.delete(m[3]);continue}
+    if(!rec.ttl){const peer=peers.get(m[3]);if(peer?.ip===r.address&&!(peer.directUntil>Date.now()))peers.delete(m[3]);continue}
     if(rec.type==='PTR'){
      if(!all.some(a=>a.type==='SRV'&&a.name===key)&&queries.size<128&&!queries.has(key)){
       queries.set(key,true);ask(key,'SRV');
@@ -165,7 +166,9 @@ export function discovery(adapter,instance,port,peers,create=dgram.createSocket)
      continue;
     }
     if(rec.data.port<1024||peers.size>=128&&!peers.has(m[3]))continue;
-    if(peers.has(m[3])&&peers.get(m[3]).ip!==r.address)continue;
+    onFound(r.address);
+    if(peers.get(m[3])?.directUntil>Date.now())continue;
+    if([...peers.values()].some(d=>d.ip===r.address&&d.name===m[1]&&d.directUntil>Date.now()))continue;
     peers.set(m[3],{name:m[1],kind:{W:'Windows',A:'Android',I:'iPhone'}[m[2]],tag:m[3],ip:r.address,port:rec.data.port,expires:Date.now()+Math.min(24,rec.ttl)*1000});
    }
   }catch{}
@@ -186,9 +189,16 @@ export function discovery(adapter,instance,port,peers,create=dgram.createSocket)
 export function nearby({alias,dir,commit}){
  const receiving=new Map(),peers=new Map(),requests=new Map(),active=new Set(),sending=new Map(),history=[];
  const identity=keys();
- let server,closeDNS,ip,until=0;
+ let server,closeDNS,ip,until=0,radio;
+ const windows=new Set();
+ function watch(res){
+  windows.add(res);
+  res.writeHead(200,{'Content-Type':'text/plain'});res.write('open\n');
+  const timer=setInterval(()=>res.write('.\n'),10000);
+  res.once('close',()=>{clearInterval(timer);windows.delete(res)});
+ }
  function stop(){
-  closeDNS?.();closeDNS=null;server?.close();server=null;ip=null;
+  radio?.stop();radio=null;closeDNS?.();closeDNS=null;peers.clear();server?.close();server=null;ip=null;
   for(const socket of active)socket.destroy();
   for(const offer of requests.values())offer.decide(false);
  }
@@ -217,19 +227,25 @@ export function nearby({alias,dir,commit}){
   finally{receiving.delete(id)}
  }
  async function save(info,chunks){await deliver(info,null,chunks)}
- function update(adapter,open){
+ function update(network,open){
+  const adapters=Array.isArray(network)?network:network?[network]:[];
   if(open)until=Date.now()+15000;
-  if(!adapter||Date.now()>until&&!active.size&&!sending.size){if(server)stop();return}
-  if(server&&ip===adapter.address)return;
-  stop();ip=adapter.address;
+  if(!adapters.length||(!windows.size&&Date.now()>until&&!active.size&&!sending.size)){if(server)stop();return}
+  const signature=adapters.map(a=>a.address+'/'+a.netmask).join(',');
+  if(server&&ip===signature)return;
+  stop();ip=signature;
   const listener=server=net.createServer(socket=>{
-   if(active.size>=8||!sameLAN(adapter,socket.remoteAddress)){socket.destroy();return}
+   if(active.size>=8||!adapters.some(a=>sameLAN(a,socket.remoteAddress))){socket.destroy();return}
    active.add(socket);
    receive(socket,identity,approve,save).catch(()=>{}).finally(()=>active.delete(socket));
   });
   listener.on('error',()=>{if(server===listener)stop()});
-  listener.listen(0,ip,()=>{
-   if(listener===server)closeDNS=discovery(adapter,alias+'-W-'+identity.tag,listener.address().port,peers);
+  listener.listen(0,adapters.length===1?adapters[0].address:'0.0.0.0',()=>{
+   if(listener!==server)return;
+   const instance=alias+'-W-'+identity.tag,port=listener.address().port;
+   const channel=radio=presence(adapters,instance,port,peers);
+   const services=adapters.map(a=>discovery(a,instance,port,peers,undefined,channel.ask));
+   closeDNS=()=>services.forEach(close=>close());
   });
  }
  async function send(tag,file,req,res){
@@ -243,7 +259,7 @@ export function nearby({alias,dir,commit}){
    result('Sent '+file.name+' to '+peer.name);
   }finally{sending.delete(id)}
  }
- return {stop,update,send,approve,deliver,busy:()=>active.size>0||sending.size>0||requests.size>0||receiving.size>0,
+ return {stop,update,send,approve,deliver,watch,rescan:()=>radio?.poll(),busy:()=>active.size>0||sending.size>0||requests.size>0||receiving.size>0,
   decide:(id,ok)=>requests.get(id)?.decide(ok===true),
   view:()=>({alias,receiving:[...receiving.values()],peers:[...peers.values()].filter(x=>x.expires>Date.now()),requests:[...requests.values()],history,sending:[...sending.values()]})};
 }
