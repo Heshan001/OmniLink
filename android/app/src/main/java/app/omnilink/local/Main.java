@@ -211,6 +211,7 @@ public class Main extends Activity {
         switch(action){
             case "pair": case "control":
                 pendingRemote="control".equals(action);start(null);break;
+            case "rescan":if(nearby!=null)nearby.rescan();break;
             case "updates":updater.check();break;
             case "send":chooseSource(55);break;
             case "receive":
@@ -219,6 +220,8 @@ public class Main extends Activity {
                     .setOrientationLocked(false).setBeepEnabled(false).setPrompt("Scan the code on the sending phone").initiateScan();break;
         }
     }
+    JSONArray nearbyList(){return nearby==null?new JSONArray():nearby.list();}
+    void nearbyChanged(){if(onHome&&dashboard!=null)dashboard.refresh();}
     private Nearby nearby;
     android.app.AlertDialog picking;
     private android.app.AlertDialog receiving;

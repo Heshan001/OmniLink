@@ -25,8 +25,8 @@ final class Nearby {
     }
     static final class Peer{
         final String id,name,kind,tag;final InetAddress ip;final int port;
-        Peer(NsdServiceInfo info,InetAddress address){
-            id=info.getServiceName();ip=address;port=info.getPort();
+        Peer(String key,InetAddress address,int endpoint){
+            id=key;ip=address;port=endpoint;
             name=id.substring(0,id.length()-35);tag=id.substring(id.length()-32);
             kind=id.contains("-W-")?"Windows":id.contains("-I-")?"iPhone":"Android";
         }
@@ -40,6 +40,47 @@ final class Nearby {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private boolean resolving;
     private String own;
+    private Presence radio;
+    private final Map<String,Long> recent=new HashMap<>();
+    org.json.JSONArray list(){
+        var peersJson=new org.json.JSONArray();
+        for(Peer peer:peers.values())try{
+            peersJson.put(new org.json.JSONObject().put("name",peer.name).put("ip",peer.ip.getHostAddress()).put("kind",peer.kind));
+        }catch(org.json.JSONException ignored){}
+        return peersJson;
+    }
+    void rescan(){
+        if(radio!=null)radio.refresh();
+        for(var s:found.values())if(!queue.contains(s))queue.add(s);
+        resolve();
+    }
+    void networkChanged(){ui.post(()->{if(active){peers.clear();recent.clear();changed();rescan();}});}
+    void expire(long now){
+        ui.post(()->{
+            if(!active)return;
+            if(recent.entrySet().removeIf(e->{
+                if(now-e.getValue()<16000)return false;
+                peers.remove(e.getKey());return true;
+            }))changed();
+        });
+    }
+    void signal(Peer p,boolean gone){
+        ui.post(()->{
+            if(!active)return;
+            if(gone){
+                Peer old=peers.get(p.id);
+                if(old!=null&&old.ip.equals(p.ip)&&old.port==p.port){peers.remove(p.id);recent.remove(p.id);changed();}
+            }else if(peers.size()<128||peers.containsKey(p.id)){
+                recent.put(p.id,SystemClock.elapsedRealtime());remember(p);
+            }
+        });
+    }
+    private void remember(Peer peer){
+        Peer old=peers.get(peer.id);
+        if(old!=null&&old.ip.equals(peer.ip)&&old.port==peer.port)return;
+        peers.values().removeIf(p->p.ip.equals(peer.ip)&&p.name.equals(peer.name));
+        peers.put(peer.id,peer);changed();
+    }
     private Runnable refresh;
     private volatile boolean active;
     private volatile ServerSocket server;
@@ -72,7 +113,7 @@ final class Nearby {
         },"NearbyListener").start();
     }
     void stop(){
-        active=false;
+        active=false;if(radio!=null)radio.stop();
         try{if(server!=null)server.close();}catch(Exception ignored){}
         try{if(registration!=null)nsd.unregisterService(registration);}catch(Exception ignored){}
         try{if(discovery!=null)nsd.stopServiceDiscovery(discovery);}catch(Exception ignored){}
@@ -80,6 +121,7 @@ final class Nearby {
     }
     private void advertise(int port,String tag){
         own=alias(app)+"-A-"+tag;
+        radio=new Presence(app,this,own,port);new Thread(radio,"OmniLinkPresence").start();
         NsdServiceInfo svc=new NsdServiceInfo();svc.setServiceName(own);svc.setServiceType(TYPE);svc.setPort(port);
         registration=new NsdManager.RegistrationListener(){
             public void onRegistrationFailed(NsdServiceInfo s,int n){}
@@ -100,7 +142,7 @@ final class Nearby {
                 });
             }
             public void onServiceLost(NsdServiceInfo s){
-                ui.post(()->{found.remove(s.getServiceName());peers.remove(s.getServiceName());changed();});
+                ui.post(()->{if(!active)return;found.remove(s.getServiceName());if(!recent.containsKey(s.getServiceName())){peers.remove(s.getServiceName());changed();}});
             }
         };
         try{nsd.registerService(svc,NsdManager.PROTOCOL_DNS_SD,registration);
@@ -127,7 +169,9 @@ final class Nearby {
                         if(active&&found.get(s.getServiceName())==next&&s.getPort()>=1024){
                             List<InetAddress> ips=Build.VERSION.SDK_INT>=34?s.getHostAddresses():Collections.singletonList(s.getHost());
                             for(var ip:ips)if(ip instanceof Inet4Address&&ip.isSiteLocalAddress()){
-                                peers.put(s.getServiceName(),new Peer(s,ip));changed();break;
+                                radio.query(ip);
+                                if(!recent.containsKey(s.getServiceName()))remember(new Peer(s.getServiceName(),ip,s.getPort()));
+                                break;
                             }
                         }
                         resolve();
@@ -136,8 +180,9 @@ final class Nearby {
             });
         }catch(Exception e){resolving=false;ui.post(this::resolve);}
     }
-    private void changed(){if(refresh!=null)refresh.run();}
+    private void changed(){if(refresh!=null)refresh.run();app.nearbyChanged();}
     void choose(Uri uri){
+        rescan();
         LinearLayout box=new LinearLayout(app);box.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(22*app.getResources().getDisplayMetrics().density);
         box.setPadding(pad,pad,pad,pad);
@@ -156,6 +201,7 @@ final class Nearby {
             box.removeAllViews();picks.retainAll(peers.keySet());
             TextView title=new TextView(app);title.setText("You appear as "+alias(app)+"\n\n"+(peers.isEmpty()?"Looking for OmniLink on this Wi-Fi…":"Select one or more devices"));
             box.addView(title);
+            Button reload=new Button(app);reload.setText("Refresh");reload.setOnClickListener(v->rescan());box.addView(reload);
             Button send=modal.getButton(AlertDialog.BUTTON_POSITIVE);
             Runnable update=()->{send.setEnabled(!picks.isEmpty());send.setText("Send ("+picks.size()+")");};
             for(Peer p:peers.values()){

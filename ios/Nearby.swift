@@ -92,7 +92,7 @@ struct Destination:Identifiable {
         _=withUnsafePointer(to:&addr){p in
             p.withMemoryRebound(to:sockaddr.self,capacity:1){dest in
                 data.withUnsafeBytes{(bytes:UnsafeRawBufferPointer) in
-                    Darwin.sendto(beacon.handle,bytes.baseAddress,bytes.count,0,dest,socklen_t(MemoryLayout<sockaddr_in>.size))
+                    Darwin.sendto(Int32(beacon.handle),bytes.baseAddress,bytes.count,0,dest,socklen_t(MemoryLayout<sockaddr_in>.size))
                 }
             }
         }
