@@ -9,6 +9,7 @@ import Security
 @main
 struct OmniLink: App {
     @StateObject private var client = Client()
+    @AppStorage("direct.dark") private var dark=false
     @State private var link = ""
     @State private var showInput = false
     @State private var scanning = false
@@ -17,16 +18,16 @@ struct OmniLink: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                LinearGradient(colors: [Color(red: 0.90, green: 0.96, blue: 1), Color(red: 0.66, green: 0.81, blue: 1), Color(red: 0.88, green: 0.84, blue: 1)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(colors: dark ? [Color(red:0.05,green:0.09,blue:0.16),Color(red:0.09,green:0.15,blue:0.26)] : [Color(red: 0.90, green: 0.96, blue: 1), Color(red: 0.66, green: 0.81, blue: 1), Color(red: 0.88, green: 0.84, blue: 1)], startPoint: .topLeading, endPoint: .bottomTrailing)
                     .ignoresSafeArea()
                 if let view = client.web {
                     Browser(view: view)
                         .id(ObjectIdentifier(view))
                         .safeAreaInset(edge: .bottom, spacing: 0) {
-                            if client.ready { bar } else { Button("Back to pairing") { client.reset(); link = "" }.buttonStyle(.glass).padding(8) }
+                            if client.ready { bar } else { HStack { if client.loading { ProgressView("Connecting…") }; Button("Back to pairing") { client.reset(); link = "" }.buttonStyle(.glass).padding(8) } }
                         }
                 } else if !pairing {
-                    PhoneHome { remote in client.openRemote=remote;pairing=true }
+                    PhoneHome(picker:client.picker,updates:{client.updates=true}) { remote in client.openRemote=remote;pairing=true }
                 } else {
                     ScrollView {
                     VStack(spacing: 20) {
@@ -59,10 +60,13 @@ struct OmniLink: App {
                         if !client.message.isEmpty { Text(client.message).font(.callout) }
                         Button("Back to Home") { client.reset(); link="";showInput=false;pairing=false }
                             .buttonStyle(.glass).controlSize(.large)
-                    }.padding(32).environment(\.colorScheme, .light)
+                    }.padding(32)
                     }
                 }
             }
+            .preferredColorScheme(dark ? .dark : .light)
+            .modifier(ImportPresentation(picker:client.picker))
+            .sheet(isPresented:$client.updates){MobileUpdate()}
             .onChange(of:client.web != nil) { wasOpen,isOpen in
                 if wasOpen && !isOpen && client.message.isEmpty { pairing=false;link="";showInput=false }
             }
@@ -75,9 +79,6 @@ struct OmniLink: App {
                     }.ignoresSafeArea()
                     Button("Cancel") { scanning=false }.buttonStyle(.glass).padding()
                 }
-            }
-            .fileImporter(isPresented: $client.choosing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                client.picked((try? result.get()) ?? [])
             }
             .onOpenURL { url in
                 guard url.scheme == "omnilink",url.host == "pair" else { return }
@@ -129,7 +130,7 @@ struct PairScanner: UIViewControllerRepresentable {
     }
     func makeCoordinator() -> Receiver { Receiver(prefix:prefix,scanned: scanned) }
     func makeUIViewController(context: Context) -> DataScannerViewController {
-        let scanner=DataScannerViewController(recognizedDataTypes:[.barcode(symbologies:[.qr])], isHighlightingEnabled:true)
+        let scanner=DataScannerViewController(recognizedDataTypes:[.barcode(symbologies:[.qr])], qualityLevel:.fast,recognizesMultipleItems:false,isHighFrameRateTrackingEnabled:false,isHighlightingEnabled:true)
         scanner.delegate=context.coordinator
         DispatchQueue.main.async { do { try scanner.startScanning() } catch { scanned(nil) } }
         return scanner
@@ -167,7 +168,9 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
     @Published var page = "home"
     @Published var ready = false
     var openRemote=false
-    @Published var choosing = false
+    let picker=ImportFiles()
+    @Published var updates=false
+    @Published var loading=false
     private var selection: [URL] = []
     private let transfer = TransferController()
     override init() {
@@ -175,10 +178,11 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
         transfer.report = { [weak self] event in self?.emit(event) }
     }
     private func emit(_ event:[String:Any]) {
-        guard let data=try? JSONSerialization.data(withJSONObject:event), let json=String(data:data,encoding:.utf8) else{return}
-        web?.evaluateJavaScript("window.omniTransfer?.(\(json))")
+        web?.callAsyncJavaScript("window.omniTransfer?.(event)",arguments:["event":event],in:nil,in:.page,completionHandler:nil)
     }
     func picked(_ urls:[URL]) {
+        guard web != nil,!urls.isEmpty else{return}
+        ImportFiles.releaseCopies(selection)
         selection=urls
         var files=[[String:Any]]()
         for url in urls {
@@ -197,7 +201,7 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
     private var host = ""
     private var pin = ""
     func reset() {
-        transfer.stop();selection=[]
+        transfer.stop();picker.reset();ImportFiles.releaseCopies(selection);selection=[];loading=false
         clearExport()
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"omni")
         web?.stopLoading()
@@ -220,13 +224,15 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
         let key="device."+host
         let identity=UserDefaults.standard.string(forKey:key) ?? UUID().uuidString
         UserDefaults.standard.set(identity,forKey:key)
-        config.userContentController.addUserScript(WKUserScript(source:"window.omniDevice='\(identity)'",injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        let dark=UserDefaults.standard.bool(forKey:"direct.dark")
+        config.userContentController.addUserScript(WKUserScript(source:"window.omniVersion='\(BuildInfo.version)';window.omniDark=\(dark);window.omniDevice='\(identity)'",injectionTime:.atDocumentStart,forMainFrameOnly:true))
         config.userContentController.add(self,name:"omni")
         let view=WKWebView(frame:.zero,configuration:config)
         view.navigationDelegate=self
         view.scrollView.contentInsetAdjustmentBehavior = .never
-        web=view
-        view.load(URLRequest(url:endpoint))
+        view.isOpaque=false
+        loading=true;web=view
+        view.load(URLRequest(url:endpoint,timeoutInterval:12))
     }
     func select(_ key:String) {
         guard Self.tabs.contains(where:{$0.key==key}) else {return}
@@ -246,15 +252,21 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
         else {completionHandler(.cancelAuthenticationChallenge,nil);return}
         completionHandler(.useCredential,URLCredential(trust:trust))
     }
+    func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!){
+        if webView===web {loading=false}
+    }
     func webView(_ webView:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error) {
         guard webView === web else {return}
         reset();message="Connection failed. Check local network access and scan a new code."
     }
     func userContentController(_ userContentController:WKUserContentController,didReceive event:WKScriptMessage) {
         guard event.frameInfo.isMainFrame,event.frameInfo.securityOrigin.host==host else {return}
+        if let prefs=event.body as? [String:Any],let dark=prefs["appearance"] as? Bool {
+            UserDefaults.standard.set(dark,forKey:"direct.dark");return
+        }
         if let p=event.body as? [String:Any],let op=p["transfer"] as? String {
             switch op {
-            case "pick": choosing=true
+            case "pick": picker.begin(multiple:true){[weak self] files in self?.picked(files)}
             case "stop": transfer.stop()
             case "run":
                 guard let token=p["token"] as? String else{return}
@@ -264,6 +276,7 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
             return
         }
         if let text=event.body as? String {
+            if text=="phoneUpdate"{updates=true;return}
             if text=="haptic" { UIImpactFeedbackGenerator(style:.light).impactOccurred();return }
             if text=="disconnect" {reset();return}
             page=Self.tabs.contains(where:{$0.key==text}) ? text : "more"

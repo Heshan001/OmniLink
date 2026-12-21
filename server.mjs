@@ -243,9 +243,15 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
       if(route==='/state'){
         if(owner&&ip&&!loopbackTest&&b.findPC===true&&desk.status().phase==='idle')discovery.look();
         if(!owner&&Number.isFinite(b.battery)&&b.battery>=0&&b.battery<=100)user.battery=Math.round(b.battery);
-        const devices=[{...pc,online:true},...store.devices.map(({secret,device,...d})=>({...d,online:now-online.get(d.id)<9500}))];
+        const peers=owner?store.devices:[user];
+        const devices=[{...pc,online:true},...peers.map(({secret,device,...d})=>({...d,online:now-online.get(d.id)<9500}))];
+        // The host's other pairings are private, including multi-send recipient IDs.
+        const related=v=>v==='pc'||v===user.id;
+        const files=store.files.filter(visible).reverse().map(f=>owner?f:{
+          ...f,from:related(f.from)?f.from:'previous',to:f.to.filter(related),received:f.received.filter(related)
+        });
         return reply({owner,live,version,epoch,canUpdate:owner&&!!updates,desk:owner?{...desk.status(),nearby:discovery.nearby()}:undefined,me:user.id,ip:ip||(live?networkStatus:'Local preview'),devices,win,cpu,ram:Math.round(100*(1-os.freemem()/os.totalmem())),ramFree:os.freemem(),ramGB:Math.round(os.totalmem()/2**30),
-          partial:quick.list(user),files:store.files.filter(visible).reverse(),pending:owner?[...waiting.values()].filter(v=>!v.token).map(({name,id,pin})=>({name,id,pin})):[],
+          partial:quick.list(user),files,pending:owner?[...waiting.values()].filter(v=>!v.token).map(({name,id,pin})=>({name,id,pin})):[],
           layouts:store.layouts.map(({id,name,items})=>({id,name,count:items.length})),rules:store.rules.slice(-30).reverse()});
       }
       if(route==='/cancel'){
@@ -263,7 +269,7 @@ export async function start({live=false,port=43780,dir,bridge,lanPort=43781,loop
           requireThat(size>0&&job.offset+size<=job.item.bytes,'Incorrect chunk size');
         }else{
           const bytes=q.has('total')?Number(q.get('total')):size,to=[...new Set(q.getAll('to'))];
-          requireThat(to.length&&to.every(v=>v==='pc'||store.devices.some(d=>d.id===v)),'Choose a paired device');
+          requireThat(to.length&&to.every(v=>v==='pc'||owner&&store.devices.some(d=>d.id===v)),'Choose a directly paired device');
           requireThat(Number.isSafeInteger(bytes)&&bytes>=size&&(size||!bytes)&&(!q.has('vault')||bytes>=52),'Invalid size');
           const disk=fs.statfsSync(local);
           requireThat(bytes<=disk.bavail*disk.bsize,'Not enough storage on the PC',507);

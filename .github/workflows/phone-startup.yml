@@ -122,7 +122,7 @@ jobs:
           cp ios/Info.plist OmniLink.app/
           bash ios/dashboard.sh OmniLink.app
           plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator OmniLink.app/Info.plist
-          xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-ios26.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" ios/OmniLink.swift ios/Transfer.swift ios/PhonePipe.swift ios/PhoneHome.swift -o OmniLink.app/OmniLink
+          xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-ios26.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" ios/OmniLink.swift ios/Transfer.swift ios/PhonePipe.swift ios/PhoneHome.swift ios/Import.swift ios/MobileUpdate.swift -o OmniLink.app/OmniLink
           codesign --sign - OmniLink.app
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" OmniLink.app

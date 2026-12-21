@@ -50,14 +50,34 @@ test('multi-send, per-file access, queued data and removal',async t=>{
  const {req,join,app}=await fixture(t);
  const p=await join('A'),q=await join('B'),r=await join('C');
  const data=Buffer.from([5,1,0,205,44]);
- const f=await req('upload?name=..%2Fdata.bin&to='+q.id+'&to=pc',p.token,data);
+ const f=await req('upload?name=..%2Fdata.bin&to='+q.id+'&to='+p.id,app.admin,data);
  assert(!f.name.includes('/'));assert.equal(f.to.length,2);
  await req('file',r.token,{id:f.id},404);
  assert.deepEqual(await req('file',q.token,{id:f.id}),data);
- assert.deepEqual(await req('file',app.admin,{id:f.id}),data);
+ assert.deepEqual(await req('file',p.token,{id:f.id}),data);
  await req('remove',q.token,{id:f.id},403);
- await req('remove',p.token,{id:f.id});
+ await req('remove',app.admin,{id:f.id});
  await req('file',q.token,{id:f.id},404);
+});
+test('phones only see the PC and themselves, including after a PC multi-send',async t=>{
+ const {req,join,app}=await fixture(t);
+ const tablet=await join('Old tablet'),phone=await join('iPhone');
+ const verify=async()=>{
+  const state=await req('state',phone.token);
+  assert.deepEqual(state.devices.map(d=>d.id),['pc',phone.id]);
+  assert(!JSON.stringify(state).includes(tablet.id));
+  assert(!JSON.stringify(state).includes('Old tablet'));
+ };
+ await verify();
+ await req('state',tablet.token,{battery:39});
+ const data=Buffer.from('test');
+ const f=await req('upload?name=shared&to='+tablet.id+'&to='+phone.id,app.admin,data);
+ await req('file',tablet.token,{id:f.id});
+ await verify();
+ assert.equal((await req('state')).devices.length,3);
+ await req('upload?name=other&to='+tablet.id,phone.token,data,400);
+ await req('turbo/start',phone.token,{name:'other',bytes:4,to:[tablet.id]},400);
+ await req('upload?name=to-pc&to=pc',phone.token,data);
 });
 test('vault protects bytes, rejects wrong password and tampering',async t=>{
  const {req,app}=await fixture(t);

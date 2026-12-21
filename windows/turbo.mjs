@@ -48,7 +48,7 @@ export function turbo({local,store,save,requireThat:check,id,clean}){
   const allowed=()=>user.id==='pc'||store.devices.includes(user);
   const validSlot=j=>check(q.has('index')&&Number.isInteger(index)&&index>=0&&index<slots(j),'Invalid block index');
   if(op==='start'){
-   check(Array.isArray(b.to)&&b.to.length&&b.to.every(v=>v==='pc'||store.devices.some(d=>d.id===v)),'Choose a paired device');
+   check(Array.isArray(b.to)&&b.to.length&&b.to.every(v=>v==='pc'||user.id==='pc'&&store.devices.some(d=>d.id===v)),'Choose a directly paired device');
    const to=[...new Set(b.to)].sort(),bytes=b.bytes;
    check(Number.isSafeInteger(bytes)&&bytes>=0,'Invalid file size');
    const name=clean(b.name,200).replace(/[\\/:*?"|]/g,'_')||'File';

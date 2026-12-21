@@ -73,7 +73,7 @@ function content(){
     ${row('folder','Clear history','Keeps your saved files','clear','orange')}
     ${clearing?'<div class="flex">'+button('cancel','Cancel')+button('confirm','Clear history',null,'btn primary')+'</div>':''}</section>
     <section class="glass">${row('phone','My phone','System and storage','info','teal')}${row('grid','How to share','Phones and Windows','guide')}</section>
-    <p class="muted">OmniLink Mobile · v0.5</p>`;
+    <section class="glass">${row('refresh','Check for updates','OmniLink Mobile · v'+esc(state.version),'updates')}</section>`;
   case 'guide':return `<section class="glass"><details open><summary>Send to another phone</summary><p>Connect both phones to the same private Wi-Fi. Tap Send file, select a local file and keep the code private. Scan it within two minutes. Keep both apps open until the transfer finishes.</p></details>
     <details><summary>Receive a file</summary><p>Tap Receive and scan the sender’s code. Check the name and size before saving. Find the file in ${path()}.</p></details>
     <details><summary>Pair a Windows PC</summary><p>Open Pair device on Windows. On your phone choose Pair PC and scan the computer’s QR code. Check the matching digits before approving.</p></details>

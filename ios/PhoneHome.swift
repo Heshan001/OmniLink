@@ -6,9 +6,11 @@ import AVFoundation
 import CoreImage.CIFilterBuiltins
 
 struct PhoneHome: View {
+    let picker:ImportFiles
+    let updates:()->Void
     var pair:(Bool)->Void
     @StateObject private var transfer=PhoneShare()
-    @State private var choosing=false
+    @State private var chosen:URL?
     @State private var scanning=false
     @State private var problem=""
     @State private var sharing=false
@@ -27,11 +29,15 @@ struct PhoneHome: View {
                 .padding(.horizontal,20).padding(.vertical,36)
         }.scrollBounceBehavior(.basedOnSize)
         .defaultScrollAnchor(.center,for:.alignment)
-        .environment(\.colorScheme,.light)
         } else {
             OverviewScreen { action in
                 switch action {
-                case "send": choosing=true
+                case "send":
+                    picker.begin(multiple:false){urls in
+                        guard let url=urls.first else{return}
+                        problem="";chosen=url
+                    }
+                case "updates": updates()
                 case "receive": scan()
                 case "control","pair": pair(action=="control")
                 default: break
@@ -42,10 +48,10 @@ struct PhoneHome: View {
         .alert("OmniLink",isPresented:Binding(get:{!problem.isEmpty},set:{if !$0 {problem=""}})){
             Button("OK"){problem=""}
         } message:{Text(problem)}
-        .fileImporter(isPresented:$choosing,allowedContentTypes:[.item]) { result in
-            if case .success(let url)=result {problem="";transfer.send(url)}
-            else if case .failure(let error)=result,(error as NSError).code != NSUserCancelledError {problem="Choose a readable file in Files."}
-        }
+        .alert("Send this file?",isPresented:Binding(get:{chosen != nil},set:{if !$0 {chosen=nil}}),presenting:chosen){url in
+            Button("Send file"){transfer.send(url)}
+            Button("Cancel",role:.cancel){ImportFiles.releaseCopies([url])}
+        }message:{url in Text(url.lastPathComponent)}
         .sheet(isPresented:$scanning){
             ZStack(alignment:.bottom){
                 PairScanner(prefix:"omnilink://send/") { code in
@@ -164,6 +170,7 @@ struct PhoneHome: View {
         let pipe=begin("Preparing file")
         DispatchQueue.global(qos:.userInitiated).async {
             defer {pipe.finish()}
+            defer {Task { @MainActor in ImportFiles.releaseCopies([url]) }}
             let access=url.startAccessingSecurityScopedResource()
             defer {if access {url.stopAccessingSecurityScopedResource()}}
             do {
@@ -238,7 +245,7 @@ private struct OverviewScreen:UIViewRepresentable {
             let disk=try? FileManager.default.attributesOfFileSystem(forPath:NSHomeDirectory())
             let ip=(try? PhonePipe.wifi()) ?? ""
             let data:[String:Any]=[
-                "name":device.model,"ios":true,"os":"iOS "+device.systemVersion,
+                "version":BuildInfo.version,"name":device.model,"ios":true,"os":"iOS "+device.systemVersion,
                 "battery":Int((device.batteryLevel*100).rounded()),"ip":ip,"wifi":!ip.isEmpty,
                 "total":(disk?[.systemSize] as? NSNumber)?.int64Value ?? 0,
                 "free":(disk?[.systemFreeSize] as? NSNumber)?.int64Value ?? 0,
@@ -271,6 +278,8 @@ private struct OverviewScreen:UIViewRepresentable {
         let web=WKWebView(frame:.zero,configuration:config)
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.isOpaque=false
+        web.backgroundColor = .clear
+        web.scrollView.backgroundColor = .clear
         web.navigationDelegate=context.coordinator
         context.coordinator.web=web
         NotificationCenter.default.addObserver(context.coordinator,selector:#selector(Bridge.refresh),name:UIApplication.didBecomeActiveNotification,object:nil)

@@ -14,7 +14,17 @@ let token=hash.get('admin')||sessionStorage.getItem('key'),state,page='home',fil
 const pretty=s=>/^(DESKTOP|LAPTOP)-[A-Z0-9]{5,}$/i.test(s)?'Windows PC':s;
 if(location.hash)history.replaceState(null,'',location.pathname+location.search);
 if(native)document.body.classList.add('native');
-if(localStorage.theme==='night')document.body.classList.add('night');
+const android=window.OmniAndroid;
+const mobileVersion=window.omniVersion||android?.version?.();
+const mobileUpdates=!!(window.omniVersion&&native||android?.updates);
+function applyTheme(dark){
+ document.body.classList.toggle('night',dark);
+ document.querySelector('meta[name=theme-color]').content=dark?'#0d1729':'#e6effc';
+ localStorage.theme=dark?'night':'light';
+ if(window.omniVersion&&native)native.postMessage({appearance:dark});
+ android?.appearance?.(dark);
+}
+applyTheme(window.omniDark??android?.dark?.()??(localStorage.theme==='night'));
 function notice(msg){$('#toast').textContent=msg;$('#toast').classList.add('on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('on'),3400)}
 async function api(route,b={},binary=false){
  const r=await fetch('/'+route,{method:'POST',headers:{'X-Omni':'1',Authorization:'Bearer '+(token||''),'Content-Type':'application/json'},body:JSON.stringify(b)});
@@ -136,7 +146,8 @@ function render(){
  case 'remote':body.innerHTML=remote();touchpad();keyboard();break;
  case 'settings':body.innerHTML=panel(h('Connection')+row('display',name('pc'),state.live?t(state.ip):'Local preview · Windows actions disabled',state.owner?btn('pair','Pair','qr'):'')+others().map(d=>row('phone',t(d.name),d.online?'Online':'Offline',state.owner?btn('forget:'+d.id,'Unpair'):'')).join(''))+
   (state.canUpdate?panel(h('Software updates')+row('refresh','OmniLink '+t(state.version),'Windows x64 · GitHub Releases',btn('updates','Check for updates','refresh','primary'))):'')+
-  panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+floating()+row('vault',state.owner?'OmniLink '+t(state.version):'OmniLink 0.3','Open source · MIT · Local sharing',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
+  (mobileUpdates?panel(h('Software updates')+row('refresh','Mobile '+t(mobileVersion),'Windows host '+t(state.version),btn('phoneUpdate','Check for updates','refresh','primary'))):'')+
+  panel(h('Preferences')+row('moon','Appearance','Switch between light and dark',btn('theme','Switch'))+row('lock','One-tap lock','Skip the lock confirmation on this device',btn('fastlock',localStorage.instantLock==='yes'?'On':'Off'))+row('drop','Universal Drop','Default recipient for dragged files',btn('target','Choose'))+floating()+row('vault',state.owner?'OmniLink '+t(state.version):'OmniLink Mobile'+(mobileVersion?' '+t(mobileVersion):''),'Open source · MIT · Local sharing',state.owner&&state.live?btn('exit','Stop host'):'')+(!state.owner?btn('disconnect','Disconnect'):'') );break;
  case 'more':body.innerHTML=panel(h('Tools')+[...(state.owner?['desk']:[]),'work','auto','settings'].map(nav).join(''));break;
  }
  last=JSON.stringify([page==='transfer'?state.partial:null,state.files,state.devices,state.layouts,state.rules]);
@@ -253,7 +264,7 @@ async function connect(){
   sessionStorage.removeItem('key');token=null;
   const data=await api('pair',{code:hash.get('join'),device:window.omniDevice||window.OmniAndroid?.identity?.(),name:/Android/i.test(navigator.userAgent)?'Android phone':/iPhone/i.test(navigator.userAgent)?'iPhone':'Preview phone',type:/Android/i.test(navigator.userAgent)?'Android':'iOS'});
   landing(data.pin);$('.landing p').textContent='Match this code and approve on your PC.';
-  while(!token){await new Promise(r=>setTimeout(r,1200));token=(await api('check',{ticket:data.ticket})).token}
+  while(!token){await new Promise(r=>setTimeout(r,220));token=(await api('check',{ticket:data.ticket})).token}
  }
  if(!token)token=(await api('dev')).token;
  sessionStorage.setItem('key',token);
@@ -293,7 +304,7 @@ function ended(message,failed){
  refresh(true);reviewPending();
 }
 window.omniTransfer=p=>{
- if(p.event==='picked'){if($('#selection'))selected(p.files);return}
+ if(p.event==='picked'){if(modal.open&&$('#selection')){selected(p.files);$('.err').textContent=''}return}
  if(p.event==='progress'){paint($('.speed'),p);return}
  if(p.event==='error'&&!uploading){error(Error(p.message));return}
  ended(p.message,p.event==='error');
@@ -448,15 +459,16 @@ async function act(code){
  if(a==='desk'&&state.owner){const update=await deskAction(x,y,api);if(update)state.desk=update;render();return}
  if(a==='go'){if(x==='desk'&&!state.owner)return;page=x;frame();window.scrollTo(0,0);return}
  if(a==='close'){modal.close();return}
- if(a==='theme'){localStorage.theme=document.body.classList.toggle('night')?'night':'light';frame();return}
+ if(a==='theme'){applyTheme(!document.body.classList.contains('night'));frame();return}
  if(a==='pair'){
   const q=await api('invite');
-  sheet('Pair a device',`<p>${state.live?'Use the same Wi-Fi. On your phone, open OmniLink → Scan QR code, or paste the link below.':'Preview mode is PC only. Open a second tab to test pairing.'}</p>
-  <svg id="qr" data-epoch="${q.epoch}" viewBox="-4 -4 ${q.size+8} ${q.size+8}" shape-rendering="crispEdges"><path fill="#101a36" d="${q.d}"/></svg>
+  sheet('Pair a device',`<p>${state.live?'Use the same Wi-Fi. On your phone, open OmniLink → Pair PC → Scan QR code, or paste the link below.':'Preview mode is PC only. Open a second tab to test pairing.'}</p>
+  <svg id="qr" data-expires="${q.expires}" data-epoch="${q.epoch}" viewBox="-4 -4 ${q.size+8} ${q.size+8}" shape-rendering="crispEdges"><path fill="#101a36" d="${q.d}"/></svg>
   <p>One use · Expires in 2 minutes</p>
   ${state.live?'<input aria-label="Pairing link" readonly value="'+t(q.url)+'">':'<a class="primary wide" href="'+t(q.url)+'" target="_blank" rel="noopener">Open test phone</a>'}`);return
  }
  if(['approve','deny'].includes(a)){await api('approve',{id:x,allow:a==='approve'});await refresh(true);return}
+ if(a==='phoneUpdate'){if(native)native.postMessage('phoneUpdate');else android.updates();return}
  if(a==='nativePick'){bridge({transfer:'pick'});return}
  if(a==='compat')return chooseFiles(false,'',[],true);
  if(a==='stopTransfer'){
@@ -557,6 +569,8 @@ window.omniPage=p=>{if(state&&Object.hasOwn(pages,p))act('go:'+p).catch(error)};
 window.omniBattery=b=>{battery=b};
 navigator.getBattery?.().then(b=>{const update=()=>battery=b.level*100;update();b.onlevelchange=update}).catch(()=>{});
 connect().catch(e=>landing(e.message));
+// Only poll quickly during the two-minute pairing window.
+setInterval(()=>{if(state?.owner&&modal.open&&$('#qr')&&Number($('#qr').dataset.expires)>Date.now())refresh()},280);
 setInterval(()=>{if(!document.hidden&&state&&page!=='desk')refresh()},2300);
 setInterval(()=>{if(!document.hidden&&state&&page==='desk')refresh()},750);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state)refresh()});
