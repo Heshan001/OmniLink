@@ -252,11 +252,11 @@ public class Main extends Activity {
         receiving.setOnDismissListener(d->{incomingShare.close();incomingShare=null;receiving=null;});
         receiving.show();incomingShare.accept(pipe,file);
     }
-    void sendNearby(Uri uri,List<Nearby.Peer> targets){
-        phoneScreen(uri);direct.multi(uri,targets);
+    void sendNearby(List<Uri> files,List<Nearby.Peer> targets){
+        phoneScreen(files.get(0));direct.multi(files,targets);
     }
-    void phone(Uri uri,String code){
-        phoneScreen(uri);direct.begin(uri,code);
+    void phone(List<Uri> files,String code){
+        phoneScreen(files==null?null:files.get(0));direct.begin(files,code);
     }
     private void phoneScreen(Uri uri){
         card();getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -381,13 +381,12 @@ public class Main extends Activity {
     private void chooseSource(int request){
         new android.app.AlertDialog.Builder(this).setTitle("Choose a source")
             .setItems(new String[]{"Files","Gallery"},(d,which)->{
-                boolean multi=request==41;
                 Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,multi);
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
                 if(which==1){
                     if(Build.VERSION.SDK_INT>=33){
                         pick=new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES);
-                        if(multi)pick.putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX,android.provider.MediaStore.getPickImagesMaxLimit());
+                        pick.putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX,android.provider.MediaStore.getPickImagesMaxLimit());
                     }else{
                         pick.setAction(Intent.ACTION_GET_CONTENT).putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/*","video/*"});
                     }
@@ -446,17 +445,29 @@ public class Main extends Activity {
             }catch(Exception e){if(temp!=null)temp.delete();temp=null;note("Could not prepare this file.");return false;}
         }
     }
+    private static ArrayList<Uri> pickedUris(Intent data){
+        LinkedHashSet<Uri> files=new LinkedHashSet<>();
+        ClipData clip=data.getClipData();
+        if(clip!=null)for(int i=0;i<clip.getItemCount();i++){
+            Uri uri=clip.getItemAt(i).getUri();
+            if(uri!=null)files.add(uri);
+        }
+        if(data.getData()!=null)files.add(data.getData());
+        return new ArrayList<>(files);
+    }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
         if(code==55){
-            if(onHome&&result==RESULT_OK&&data!=null&&data.getData()!=null)nearby.choose(data.getData());
+            if(onHome&&result==RESULT_OK&&data!=null){
+                var items=pickedUris(data);
+                if(!items.isEmpty())nearby.choose(items);
+            }
             return;
         }
         if(code==41){
             selection.clear();
             if(result==RESULT_OK&&data!=null){
-                if(data.getClipData()!=null)for(int i=0;i<data.getClipData().getItemCount();i++)selection.add(data.getClipData().getItemAt(i).getUri());
-                else if(data.getData()!=null)selection.add(data.getData());
+                selection.addAll(pickedUris(data));
             }
             try{
                 JSONArray list=new JSONArray();

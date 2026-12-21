@@ -5,7 +5,33 @@ import {once} from 'node:events';
 import {pipeline} from 'node:stream/promises';
 import assert from 'node:assert/strict';
 const [op,ip,port,tag]=process.argv.slice(2);
-if(op==='return'){
+if(op==='batch'){
+ const names=['one.jpg','two.mp4','three.pdf'];
+ const listeners=await Promise.all([0,1].map(async index=>{
+  const pc=keys(),server=net.createServer();
+  server.listen(0,ip);await once(server,'listening');
+  return {index,pc,server};
+ }));
+ fs.writeFileSync('ready',listeners.map(({pc,server})=>server.address().port+' '+pc.tag).join(' '));
+ await Promise.all(listeners.map(async({index,pc,server})=>{
+  for(const name of names){
+   const [socket]=await once(server,'connection');
+   const accept=index!==0||name!=='two.mp4';
+   let offered=false,saved=false;
+   const result=receive(socket,pc,async meta=>{
+    assert.equal(meta.name,name);offered=true;return accept;
+   },async(meta,chunks)=>{
+    const data=[];
+    for await(const part of chunks)data.push(part);
+    assert.deepEqual(Buffer.concat(data),fs.readFileSync(name));saved=true;
+   });
+   if(accept)await result;else await assert.rejects(result);
+   assert(offered);assert.equal(saved,accept);
+  }
+  server.close();
+ }));
+ console.log('Two recipients, three ordered files each, one declined, five verified deliveries');
+}else if(op==='return'){
  const pc=keys(),conn=net.createConnection({host:ip,port:Number(port)});
  let accepted=false;
  await returnLink(conn,pc,tag,'Desktop-W-'+pc.tag,60143,async meta=>{

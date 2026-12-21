@@ -226,19 +226,19 @@ final class Nearby {
         }catch(Exception e){resolving=false;ui.post(this::resolve);}
     }
     private void changed(){if(refresh!=null)refresh.run();app.nearbyChanged();}
-    void choose(Uri uri){
+    void choose(List<Uri> files){
         rescan();
         LinearLayout box=new LinearLayout(app);box.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(22*app.getResources().getDisplayMetrics().density);
         box.setPadding(pad,pad,pad,pad);
         ScrollView scroll=new ScrollView(app);scroll.addView(box);
         Set<String> picks=new LinkedHashSet<>();
-        AlertDialog modal=new AlertDialog.Builder(app).setTitle("Send nearby").setView(scroll)
-            .setNegativeButton("Cancel",null).setNeutralButton("Phone QR",(d,n)->app.phone(uri,null))
+        AlertDialog modal=new AlertDialog.Builder(app).setTitle(files.size()==1?"Send nearby":"Send "+files.size()+" files").setView(scroll)
+            .setNegativeButton("Cancel",null).setNeutralButton(files.size()>1?"QR per file":"Phone QR",(d,n)->app.phone(files,null))
             .setPositiveButton("Send",(d,n)->{
                 List<Peer> targets=new ArrayList<>();
                 for(String id:picks)if(peers.containsKey(id))targets.add(peers.get(id));
-                if(!targets.isEmpty())app.sendNearby(uri,targets);
+                if(!targets.isEmpty())app.sendNearby(files,targets);
             }).create();
         modal.setOnDismissListener(d->{refresh=null;app.picking=null;});
         app.picking=modal;modal.show();

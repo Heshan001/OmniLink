@@ -6,7 +6,24 @@ import CryptoKit
         let pipe=PhonePipe()
         defer {pipe.finish()}
         let args=CommandLine.arguments
-        if args[1]=="files" {
+        if args[1]=="batch" {
+            let urls=["one.jpg","two.mp4","three.pdf"].map{URL(fileURLWithPath:$0)}
+            DispatchQueue.concurrentPerform(iterations:2){recipient in
+                let peer=Destination(id:"Test-W-"+args[4+2*recipient],ip:args[2],port:UInt16(args[3+2*recipient])!)
+                var results=[Bool]()
+                FileBatch.send(urls,alias:"Sky-Fox-ABC123",next:{_ in
+                    FileBatch.Route(pipe:PhonePipe(),destination:peer,returning:false)
+                },offer:{_,_,_ in fatalError("Unexpected QR")},progress:{_,_ in},completed:{index,file in
+                    precondition(index==results.count)
+                    results.append(file != nil)
+                })
+                precondition(results==[true,recipient==1,true])
+            }
+            var attempts=0
+            FileBatch.send(urls,alias:"Sky-Fox-ABC123",next:{_ in attempts+=1;return nil},
+                           offer:{_,_,_ in},progress:{_,_ in},completed:{_,_ in fatalError("Transfer after cancellation")})
+            precondition(attempts==1)
+        }else if args[1]=="files" {
             let base=URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
             let dest=base.appendingPathComponent("Staged")
             let docs=["report.pdf","video.mp4","data.unrecognized","README","archive.zip","another/report.pdf"]

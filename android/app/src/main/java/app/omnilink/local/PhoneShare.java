@@ -21,8 +21,8 @@ final class PhoneShare {
     private final TextView line,detail,cancel;
     private final ProgressBar bar;
     private final ImageView image;
-    private PhonePipe pipe=new PhonePipe();
-    private final java.util.List<PhonePipe> channels=new java.util.ArrayList<>();
+    private volatile PhonePipe pipe=new PhonePipe();
+    private final java.util.Set<PhonePipe> channels=ConcurrentHashMap.newKeySet();
     private final CountDownLatch consent=new CountDownLatch(1);
     private volatile boolean closed,approved;
     private AlertDialog prompt;
@@ -70,7 +70,7 @@ final class PhoneShare {
             detail.setText(Formatter.formatFileSize(app,done)+" of "+Formatter.formatFileSize(app,total));
         });
     }
-    private void send(Uri uri)throws Exception{
+    private void send(Uri uri,int index,int count)throws Exception{
         JSONObject info=Transfer.details(app,uri);
         var file=new PhonePipe.FileInfo(info.getString("name"),info.getLong("size"));
         try(InputStream stream=app.getContentResolver().openInputStream(uri)){
@@ -78,7 +78,8 @@ final class PhoneShare {
             pipe.send(wifi(),file,stream,code->{
                 Bitmap bitmap=qr(code);
                 update(()->{
-                    line.setText(file.name+"\n"+Formatter.formatFileSize(app,file.bytes));
+                    image.setVisibility(View.VISIBLE);bar.setVisibility(View.GONE);
+                    line.setText((count>1?"Scan code "+index+" of "+count+"\n":"")+file.name+"\n"+Formatter.formatFileSize(app,file.bytes));
                     image.setImageBitmap(bitmap);
                     detail.setText("On the other phone, tap Receive and scan within 2 minutes. Keep this code private.");
                 });
@@ -142,44 +143,72 @@ final class PhoneShare {
             finally{pipe.close();}
         },"NearbySave").start();
     }
-    void multi(Uri uri,java.util.List<Nearby.Peer> peers){
-        java.util.Map<String,String> status=new java.util.LinkedHashMap<>();
+    void multi(java.util.List<Uri> files,java.util.List<Nearby.Peer> peers){
+        java.util.Map<Nearby.Peer,String> status=new java.util.LinkedHashMap<>();
         String name=Nearby.alias(app);
-        for(var peer:peers)status.put(peer.name,"Waiting for approval");
+        for(var peer:peers)status.put(peer,"Waiting for approval");
         line.setText("Sending nearby");
         Runnable display=()->{
             StringBuilder text=new StringBuilder();
-            for(var item:status.entrySet())text.append(item.getKey()).append(" · ").append(item.getValue()).append("\n");
+            for(var item:status.entrySet())text.append(item.getKey().name).append(" · ").append(item.getValue()).append("\n");
             detail.setText(text);
         };
         display.run();
         java.util.concurrent.atomic.AtomicInteger remaining=new java.util.concurrent.atomic.AtomicInteger(peers.size());
         for(var target:peers){
-            PhonePipe channel=new PhonePipe();channels.add(channel);
             new Thread(()->{
-                boolean sent=false;
-                try(InputStream stream=app.getContentResolver().openInputStream(uri)){
-                    JSONObject info=Transfer.details(app,uri);
-                    var file=new PhonePipe.FileInfo(info.getString("name"),info.getLong("size"));
-                    int[] last={-1};
-                    channel.nearbySend(target.ip,target.port,target.tag,name,file,stream,(done,total)->{
-                        int pct=(int)(100.0*done/Math.max(1,total));
-                        if(last[0]==pct)return;last[0]=pct;
-                        update(()->{status.put(target.name,pct+"%");display.run();});
-                    });
-                    Dashboard.record(app,file,"Sent");sent=true;
-                }catch(Exception ignored){}finally{channel.close();}
-                String result=sent?"Sent":"Declined or interrupted";
-                update(()->{status.put(target.name,result);display.run();
+                int sent=0;
+                java.util.List<String> failed=new java.util.ArrayList<>();
+                for(int i=0;i<files.size();i++){
+                    if(closed)return;
+                    Uri uri=files.get(i);
+                    String step=(i+1)+" of "+files.size();
+                    PhonePipe channel=new PhonePipe();channels.add(channel);
+                    String label=step;
+                    try(channel){
+                        if(closed)return;
+                        JSONObject info=Transfer.details(app,uri);
+                        var file=new PhonePipe.FileInfo(info.getString("name"),info.getLong("size"));
+                        label=file.name;
+                        String current=step+" · "+file.name;
+                        update(()->{status.put(target,current+"\nWaiting for approval");display.run();});
+                        try(InputStream stream=app.getContentResolver().openInputStream(uri)){
+                            if(stream==null)throw new IOException();
+                            int[] last={-1};
+                            channel.nearbySend(target.ip,target.port,target.tag,name,file,stream,(done,total)->{
+                                int pct=total==0?100:(int)(100.0*done/total);
+                                if(last[0]==pct)return;last[0]=pct;
+                                update(()->{status.put(target,current+"\n"+pct+"%");display.run();});
+                            });
+                        }
+                        Dashboard.record(app,file,"Sent");sent++;
+                    }catch(Exception ignored){failed.add(label);}
+                    finally{channels.remove(channel);}
+                }
+                String result=sent+" of "+files.size()+" sent"+(failed.isEmpty()?"":"\nDeclined or interrupted · "+String.join(", ",failed));
+                update(()->{status.put(target,result);display.run();
                     if(remaining.decrementAndGet()==0)finish("Transfer results",detail.getText().toString());});
             },"NearbySend").start();
         }
     }
-    void begin(Uri uri,String code){
-        sending=uri!=null;
+    void begin(java.util.List<Uri> files,String code){
+        sending=files!=null;
         new Thread(()->{
             try{
-                if(sending){send(uri);finish("File sent","The other phone saved your file.");}
+                if(sending){
+                    int sent=0;
+                    for(int i=0;i<files.size();i++){
+                        if(closed)return;
+                        pipe=new PhonePipe();last=-1;
+                        try{
+                            if(closed)return;
+                            send(files.get(i),i+1,files.size());sent++;
+                        }catch(Exception e){
+                            if(files.size()==1)throw e;
+                        }finally{pipe.close();}
+                    }
+                    finish("Transfer results",sent+" of "+files.size()+" sent");
+                }
                 else receive(code);
             }catch(SocketTimeoutException e){finish("Timed out","Choose Send file again for a new code.");}
             catch(Exception e){finish("Transfer interrupted","Use the same private Wi-Fi. Check file access and storage, then try a new code.");}

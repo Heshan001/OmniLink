@@ -5,7 +5,7 @@ stage="$(mktemp -d)"
 xcrun swiftc -swift-version 5 ios/Recipients.swift tests/RecipientsTest.swift -o "$stage/recipients"
 "$stage/recipients"
 javac -encoding UTF-8 -d "$stage" android/app/src/main/java/app/omnilink/local/PhonePipe.java tests/PhoneTest.java
-xcrun swiftc -swift-version 5 ios/PhonePipe.swift ios/PickedDocuments.swift tests/PhoneTest.swift -o "$stage/apple"
+xcrun swiftc -swift-version 5 ios/PhonePipe.swift ios/FileBatch.swift ios/Recipients.swift ios/PickedDocuments.swift tests/PhoneTest.swift -o "$stage/apple"
 cd "$stage"
 ip="$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ {print $2}')")"
 android(){ java app.omnilink.local.PhoneTest "$@"; }
@@ -84,3 +84,19 @@ done
 windows return "$ip" $(cat ready)
 wait "$pid"
 cmp input output
+cd ..
+echo "Testing iPhone batch sharing to two Windows clients"
+mkdir batch-test
+cd batch-test
+ln -s ../apple apple
+head -c 204800 /dev/urandom > one.jpg
+head -c 1048583 /dev/urandom > two.mp4
+: > three.pdf
+windows batch "$ip" &
+pid=$!
+for i in {1..150}; do
+  [ -s ready ] && break
+  sleep 0.1
+done
+apple batch "$ip" $(cat ready)
+wait "$pid"
