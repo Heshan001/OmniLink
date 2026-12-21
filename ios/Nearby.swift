@@ -28,6 +28,154 @@ struct Destination:Identifiable {
     private var listener:DispatchSourceRead?
     private let key=P256.KeyAgreement.PrivateKey()
     private var ident:String {Self.alias+"-I-"+PhonePipe.tag(key.publicKey.x963Representation)}
+    // Bonjour seeds direct presence. iPhone only sends unicast on the Wi-Fi subnet.
+    private static let channel:UInt16=43783
+    private var beacon:DispatchSourceRead?
+    private var pulse:Timer?
+    private var lastSeen=[String:TimeInterval]()
+    private var lastAsked=[String:TimeInterval]()
+    private var local:UInt32=0,mask:UInt32=0
+    private var localPort:UInt16=0
+    private var lastBrowse:TimeInterval=0
+    private var advertised=false
+    private var now:TimeInterval{ProcessInfo.processInfo.systemUptime}
+    private func network(){
+        var head:UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head)==0 else{return}
+        defer{freeifaddrs(head)}
+        var cursor=head
+        local=0;mask=0
+        while let item=cursor?.pointee{
+            cursor=item.ifa_next
+            guard String(cString:item.ifa_name)=="en0",let a=item.ifa_addr,let m=item.ifa_netmask,a.pointee.sa_family==AF_INET else{continue}
+            local=a.withMemoryRebound(to:sockaddr_in.self,capacity:1){$0.pointee.sin_addr.s_addr.bigEndian}
+            mask=m.withMemoryRebound(to:sockaddr_in.self,capacity:1){$0.pointee.sin_addr.s_addr.bigEndian}
+            return
+        }
+    }
+    private func allowed(_ ip:String)->Bool{
+        var addr=in_addr()
+        guard local != 0,mask != 0,inet_pton(AF_INET,ip,&addr)==1 else{return false}
+        let v=addr.s_addr.bigEndian
+        return (v>>24==10 || v>>16==0xc0a8 || v>>20==0xac1) && v != local && (v & mask)==(local & mask) && (v | mask) != UInt32.max && (v & ~mask) != 0
+    }
+    private func startBeacon(){
+        guard beacon==nil else{return}
+        var addr=sockaddr_in()
+        addr.sin_family=sa_family_t(AF_INET);addr.sin_len=UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_port=Self.channel.bigEndian
+        let fd=socket(AF_INET,SOCK_DGRAM,0)
+        guard fd>=0 else{return}
+        var one:Int32=1
+        setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&one,socklen_t(MemoryLayout<Int32>.size))
+        let ok=withUnsafePointer(to:&addr){p in
+            p.withMemoryRebound(to:sockaddr.self,capacity:1){bind(fd,$0,socklen_t(MemoryLayout<sockaddr_in>.size))}
+        }
+        guard ok==0,fcntl(fd,F_SETFL,O_NONBLOCK)==0 else{Darwin.close(fd);return}
+        let source=DispatchSource.makeReadSource(fileDescriptor:fd,queue:.main)
+        source.setCancelHandler{Darwin.close(fd)}
+        source.setEventHandler{[weak self] in self?.readBeacon(fd)}
+        beacon=source;source.resume()
+    }
+    private func ping(_ ip:String,_ kind:String="Q"){
+        guard let beacon,allowed(ip) else{return}
+        if kind=="Q"{
+            if let prior=lastAsked[ip],now-prior<2{return}
+            guard lastAsked.count<128 else{return}
+            lastAsked[ip]=now
+        }
+        var addr=sockaddr_in()
+        addr.sin_family=sa_family_t(AF_INET);addr.sin_len=UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_port=Self.channel.bigEndian
+        guard inet_pton(AF_INET,ip,&addr.sin_addr)==1 else{return}
+        let data=Data("OL2 \(kind) \(ident) \(localPort)".utf8)
+        _=withUnsafePointer(to:&addr){p in
+            p.withMemoryRebound(to:sockaddr.self,capacity:1){dest in
+                data.withUnsafeBytes{(bytes:UnsafeRawBufferPointer) in
+                    Darwin.sendto(beacon.handle,bytes.baseAddress,bytes.count,0,dest,socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+        }
+    }
+    private func readBeacon(_ fd:Int32){
+        var addr=sockaddr_in(),len=socklen_t(MemoryLayout<sockaddr_in>.size)
+        var bytes=[UInt8](repeating:0,count:128)
+        let count=withUnsafeMutablePointer(to:&addr){p in
+            p.withMemoryRebound(to:sockaddr.self,capacity:1){src in Darwin.recvfrom(fd,&bytes,128,0,src,&len)}
+        }
+        guard count>0,count<128,UInt16(bigEndian:addr.sin_port)==Self.channel else{return}
+        let ip=String(cString:inet_ntoa(addr.sin_addr))
+        guard allowed(ip) else{return}
+        let fields=String(decoding:bytes.prefix(count),as:UTF8.self).components(separatedBy:" ")
+        guard fields.first=="OL2" else{return}
+        if fields.count==3,fields[1]=="H",lastSeen.values.count>0,devices.contains(where:{$0.kind=="Windows" && $0.ip==ip && lastSeen[$0.id] != nil}){
+            if !devices.contains(where:{$0.ip==fields[2]}){ping(fields[2])}
+            return
+        }
+        guard fields.count==4,["Q","A","X"].contains(fields[1]),let port=UInt16(fields[3]),port>=1024,
+              valid(fields[2]) else{return}
+        let id=fields[2]
+        if fields[1]=="X"{
+            devices.removeAll{$0.id==id && $0.ip==ip && $0.port==port}
+            lastSeen.removeValue(forKey:id);return
+        }
+        if fields[1]=="Q"{ping(ip,"A")}
+        remember(Destination(id:id,ip:ip,port:port),direct:true)
+    }
+    private func valid(_ name:String)->Bool{
+        name != ident && name.range(of:"^[A-Za-z0-9-]{1,26}-[WIA]-[0-9a-f]{32}$",options:.regularExpression) != nil
+    }
+    private func remember(_ peer:Destination,direct:Bool){
+        if lastSeen[peer.id] != nil && !direct{return}
+        if devices.count>=128 && !devices.contains(where:{$0.id==peer.id}){return}
+        if direct{lastSeen[peer.id]=now}
+        if devices.contains(where:{$0.id==peer.id && $0.ip==peer.ip && $0.port==peer.port}){return}
+        devices.removeAll{$0.id==peer.id || ($0.name==peer.name && $0.ip==peer.ip)}
+        devices.append(peer)
+    }
+    private func publish(){
+        service?.stop()
+        let item=NetService(domain:"local.",type:Self.type,name:ident,port:Int32(localPort))
+        service=item;item.delegate=self;item.publish()
+    }
+    func netServiceDidPublish(_ sender:NetService){if sender===service{advertised=true}}
+    func netService(_ sender:NetService,didNotPublish errorDict:[String:NSNumber]){
+        if sender===service{advertised=false}
+    }
+    private func browse(){
+        lastBrowse=now
+        browser?.stop()
+        for item in pending.values{item.stop()}
+        pending.removeAll()
+        let finder=NetServiceBrowser();browser=finder;finder.delegate=self
+        finder.searchForServices(ofType:Self.type,inDomain:"local.")
+    }
+    func rescan(){
+        guard listener != nil else{return}
+        let previous=local
+        network()
+        if previous != local{
+            devices=[];lastSeen.removeAll();advertised=false
+        }
+        startBeacon()
+        if !advertised && now-lastBrowse>4{publish()}
+        if now-lastBrowse>2{browse()}
+        for peer in devices{ping(peer.ip)}
+    }
+    private func tick(){
+        let previous=local
+        network()
+        if previous != local{
+            devices=[];lastSeen.removeAll();advertised=false;rescan();return
+        }
+        lastAsked=lastAsked.filter{now-$0.value<3}
+        startBeacon()
+        if !advertised && now-lastBrowse>6{publish()}
+        if now-lastBrowse>32 || (devices.isEmpty && now-lastBrowse>10){browse()}
+        let expired=Set(lastSeen.filter{now-$0.value>16}.keys)
+        if !expired.isEmpty{devices.removeAll{expired.contains($0.id)};for id in expired{lastSeen[id]=nil}}
+        for peer in devices{ping(peer.ip)}
+    }
     func start(){
         guard listener==nil else{return}
         var addr=sockaddr_in()
@@ -45,10 +193,11 @@ struct Destination:Identifiable {
         source.setCancelHandler{Darwin.close(fd)}
         source.setEventHandler{[weak self] in self?.acceptOne(fd)}
         listener=source;source.resume()
-        let item=NetService(domain:"local.",type:Self.type,name:ident,port:Int32(UInt16(bigEndian:addr.sin_port)))
-        service=item;item.publish()
-        let finder=NetServiceBrowser();browser=finder;finder.delegate=self
-        finder.searchForServices(ofType:Self.type,inDomain:"local.")
+        localPort=UInt16(bigEndian:addr.sin_port)
+        network();startBeacon();publish();browse()
+        pulse=Timer.scheduledTimer(withTimeInterval:4,repeats:true){[weak self] _ in
+            Task{@MainActor in self?.tick()}
+        }
     }
     private var handshakes=0
     private func acceptOne(_ fd:Int32){
@@ -70,18 +219,22 @@ struct Destination:Identifiable {
         }
     }
     func stop(){
+        for peer in devices{ping(peer.ip,"X")}
+        pulse?.invalidate();pulse=nil;beacon?.cancel();beacon=nil
+        advertised=false;lastSeen.removeAll();lastAsked.removeAll()
         listener?.cancel();listener=nil;service?.stop();service=nil;browser?.stop();browser=nil
         for item in pending.values {item.stop()}
         pending.removeAll();devices=[]
     }
     func netServiceBrowser(_ browser:NetServiceBrowser,didFind service:NetService,moreComing:Bool){
         let name=service.name
-        guard browser===self.browser,name != ident,name.range(of:"^[A-Za-z0-9-]{1,26}-[WIA]-[0-9a-f]{32}$",options:.regularExpression) != nil,pending.count<128 else{return}
+        guard browser===self.browser,valid(name),pending.count<128 else{return}
         pending[name]=service;service.delegate=self;service.resolve(withTimeout:8)
     }
     func netServiceBrowser(_ browser:NetServiceBrowser,didRemove service:NetService,moreComing:Bool){
         guard browser===self.browser else{return}
-        pending.removeValue(forKey:service.name)?.stop();devices.removeAll{$0.id==service.name}
+        pending.removeValue(forKey:service.name)?.stop()
+        if lastSeen[service.name]==nil{devices.removeAll{$0.id==service.name}}
     }
     func netService(_ sender:NetService,didNotResolve errorDict:[String:NSNumber]){
         DispatchQueue.main.asyncAfter(deadline:.now()+5){[weak self,weak sender] in
@@ -95,8 +248,8 @@ struct Destination:Identifiable {
             var addr=data.withUnsafeBytes{$0.loadUnaligned(as:sockaddr_in.self)}
             guard addr.sin_family==AF_INET else{continue}
             let ip=String(cString:inet_ntoa(addr.sin_addr))
-            devices.removeAll{$0.id==sender.name}
-            devices.append(Destination(id:sender.name,ip:ip,port:port));return
+            guard allowed(ip) else{continue}
+            ping(ip);remember(Destination(id:sender.name,ip:ip,port:port),direct:false);return
         }
     }
 }
@@ -110,7 +263,11 @@ struct NearbyPicker:View {
     var body:some View{
         let targets=nearby.devices.filter{selected.contains($0.id)}
         VStack(spacing:16){
-            Text("Send nearby").font(.title2.bold())
+            HStack{
+                Text("Send nearby").font(.title2.bold())
+                Spacer()
+                Button("Refresh",systemImage:"arrow.clockwise"){nearby.rescan()}.labelStyle(.iconOnly)
+            }
             Text(url.lastPathComponent).lineLimit(2).font(.subheadline)
             Text("You appear as "+Nearby.alias).foregroundStyle(.secondary).font(.footnote)
             if nearby.devices.isEmpty {
@@ -141,6 +298,6 @@ struct NearbyPicker:View {
                 Spacer()
                 Button("Cancel",action:cancel)
             }.buttonStyle(.glass)
-        }.padding(22).frame(maxWidth:420).background(.regularMaterial,in:.rect(cornerRadius:28)).padding()
+        }.padding(22).frame(maxWidth:420).background(.regularMaterial,in:.rect(cornerRadius:28)).padding().onAppear{nearby.rescan()}
     }
 }

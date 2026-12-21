@@ -31,6 +31,12 @@ function historyList(short){
     return `<button data-a="file:${x.i}" class="row" aria-expanded="${open}">${tile(sent?'send':'down',sent?'':'teal')}<div><strong${open?' style="white-space:normal"':''}>${esc(x.name)}</strong><small>${x.direction} · ${size(x.bytes)} · ${date}</small>${open?'<small>'+(sent?'Saved on the receiving device':path())+'</small>':''}</div>${icon(open?'close':'right',16)}</button>`;
   }).join('');
 }
+function nearbyPanel(){
+  const peers=state.peers||[];
+  return '<section class="glass">'+title('Nearby devices · '+peers.length,button('rescan','Refresh','refresh','link'))+
+    (peers.map(p=>row(p.kind==='Windows'?'display':'phone',esc(p.name),esc(p.kind+' · '+p.ip),'send','teal')).join('')||
+    '<p>Looking for devices on this Wi-Fi… Keep OmniLink open on each device.</p>')+'</section>';
+}
 function homePanel(){
   return `<section class="glass hero"><img class="art" src="art.svg" alt="">
   <span class="chip ${state.wifi?'':'off'}">${state.wifi?'Ready to share':'Wi-Fi required'}</span>
@@ -39,7 +45,7 @@ function homePanel(){
   ${title('Quick actions')}
   <div class="grid">${quick('remote','PC remote','remote','')}${quick('received','Received','folder','violet')}${quick('info','My phone','phone','teal')}${quick('guide','How to','grid','orange')}</div>
   <section class="glass files">${title('Recent transfers',button('transfer','View all',null,'link'))}${historyList(true)}</section>
-  <section class="glass">${title('Devices',button('devices','Manage',null,'link'))}${device()}${pc()}</section>
+  ${nearbyPanel()}
   ${activity()}`;
 }
 function activity(){
@@ -60,7 +66,7 @@ function content(){
     <section class="glass files">${title('Transfer history')}${historyList(false)}</section>
     <section class="glass panel"><h3>Where files are saved</h3><p>${path()}</p>${button('guide','Sharing guide','grid')}</section>`;
   case 'devices':return `<section class="glass">${title('This device')}${device()}</section>
-    <section class="glass panel"><h2>Nearby devices</h2><p>Open OmniLink on the same Wi-Fi. Tap Send file and select one or more names. The recipients choose whether to save.</p>${actions()}</section>
+    ${nearbyPanel()}
     <section class="glass panel"><h2>Windows PC</h2><p>Pair for remote control and access to the PC workspace.</p>${pair()}</section>`;
   case 'remote':return `<section class="glass panel"><h2>Remote control</h2><p>Pair your phone with OmniLink on Windows to control your PC over Wi-Fi.</p>
     ${button('control','Connect to PC','remote','btn primary')}</section><section class="glass">${title('PC controls')}

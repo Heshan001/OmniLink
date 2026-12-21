@@ -31,13 +31,14 @@ struct PhoneHome: View {
         }.scrollBounceBehavior(.basedOnSize)
         .defaultScrollAnchor(.center,for:.alignment)
         } else {
-            OverviewScreen { action in
+            OverviewScreen(nearby:nearby) { action in
                 switch action {
                 case "send":
                     picker.begin(multiple:false){urls in
                         guard let url=urls.first else{return}
                         problem="";chosen=url
                     }
+                case "rescan": nearby.rescan()
                 case "updates": updates()
                 case "receive": scan()
                 case "control","pair": pair(action=="control")
@@ -288,10 +289,12 @@ private enum PhoneLog {
 }
 
 private struct OverviewScreen:UIViewRepresentable {
+    @ObservedObject var nearby:Nearby
     var action:(String)->Void
     @MainActor final class Bridge:NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var action:(String)->Void
         weak var web:WKWebView?
+        var peers=[[String:String]]()
         init(_ action:@escaping (String)->Void){ self.action=action }
         @objc func refresh(){
             let device=UIDevice.current
@@ -304,7 +307,7 @@ private struct OverviewScreen:UIViewRepresentable {
                 "total":(disk?[.systemSize] as? NSNumber)?.int64Value ?? 0,
                 "free":(disk?[.systemFreeSize] as? NSNumber)?.int64Value ?? 0,
                 "remember":PhoneLog.remember,"dark":PhoneLog.prefs.bool(forKey:"direct.dark"),
-                "history":PhoneLog.history
+                "peers":peers,"history":PhoneLog.history
             ]
             web?.callAsyncJavaScript("window.overview?.(data)",arguments:["data":data],in:nil,in:.page,completionHandler:nil)
         }
@@ -341,7 +344,12 @@ private struct OverviewScreen:UIViewRepresentable {
         web.loadFileURL(dir.appendingPathComponent("index.html"),allowingReadAccessTo:dir)
         return web
     }
-    func updateUIView(_ view:WKWebView,context:Context){context.coordinator.action=action}
+    func updateUIView(_ view:WKWebView,context:Context){
+        let bridge=context.coordinator
+        bridge.action=action
+        let peers=nearby.devices.map{["name":$0.name,"kind":$0.kind,"ip":$0.ip]}
+        if bridge.peers != peers{bridge.peers=peers;bridge.refresh()}
+    }
     static func dismantleUIView(_ view:WKWebView,coordinator:Bridge){
         NotificationCenter.default.removeObserver(coordinator)
         view.configuration.userContentController.removeScriptMessageHandler(forName:"dashboard")
