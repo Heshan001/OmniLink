@@ -39,13 +39,13 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
           mkdir -p "$ANDROID_AVD_HOME"
-          image="system-images;android-34;default;x86_64"
+          image="system-images;android-35;google_apis;x86_64"
           sdkmanager "emulator" "$image" > sdk.txt
           echo no | avdmanager create avd -n smoke -k "$image" -d pixel_5 --force
           emulator -list-avds
           emulator -accel-check
           adb start-server
-          emulator -avd smoke -port 5554 -no-snapshot -no-window -gpu swiftshader -noaudio -no-boot-anim -camera-back none -camera-front none -memory 2048 -cores 2 -no-metrics > emulator.txt 2>&1 &
+          emulator -avd smoke -port 5554 -no-snapshot -no-window -gpu swiftshader_indirect -feature -Vulkan -noaudio -no-boot-anim -camera-back none -camera-front none -memory 3072 -cores 2 -no-metrics > emulator.txt 2>&1 &
           pid=$!
           trap 'tail -60 emulator.txt' EXIT
           for i in {1..90}; do
@@ -58,9 +58,12 @@ jobs:
           sleep 5
           adb shell input keyevent 82
           adb install app-debug.apk
+          adb logcat -v brief -s AndroidRuntime:E chromium:E ActivityTaskManager:I > app.txt &
+          trap 'tail -45 app.txt; tail -12 emulator.txt' EXIT
           adb shell am start -W -n app.omnilink.local/.Main
           sleep 12
-          adb exec-out screencap -p > android.png
+          adb shell screencap -p /sdcard/android.png && adb pull /sdcard/android.png || true
+          adb wait-for-device
           adb logcat -d -b crash | tail -80
           adb logcat -d -s chromium | tail -30
           dump_screen() {
@@ -72,7 +75,7 @@ jobs:
             return 1
           }
           dump_screen home 'Overview'
-          adb exec-out screencap -p > android.png
+          adb shell screencap -p /sdcard/android.png && adb pull /sdcard/android.png || true
           grep -q 'Send file' home.xml
           grep -q 'Receive' home.xml
           grep -q 'Overview' home.xml
@@ -96,6 +99,7 @@ jobs:
           path: |
             android.png
             home.xml
+            app.txt
           retention-days: 1
   ios:
     if: inputs.android_only != true
