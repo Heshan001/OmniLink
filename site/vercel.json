@@ -11,13 +11,13 @@
       "permanent": false
     },
     {
-      "source": "/downloads/OmniLink-Android-0.4.apk",
-      "destination": "https://github.com/Heshan001/OmniLink/releases/download/mobile-v0.4/OmniLink-Android-0.4.apk",
+      "source": "/downloads/OmniLink-Android-0.5.apk",
+      "destination": "https://github.com/Heshan001/OmniLink/releases/download/mobile-v0.5/OmniLink-Android-0.5.apk",
       "permanent": false
     },
     {
-      "source": "/downloads/OmniLink-iOS-0.4-unsigned.ipa",
-      "destination": "https://github.com/Heshan001/OmniLink/releases/download/mobile-v0.4/OmniLink-iOS-0.4-unsigned.ipa",
+      "source": "/downloads/OmniLink-iOS-0.5-unsigned.ipa",
+      "destination": "https://github.com/Heshan001/OmniLink/releases/download/mobile-v0.5/OmniLink-iOS-0.5-unsigned.ipa",
       "permanent": false
     },
     {
