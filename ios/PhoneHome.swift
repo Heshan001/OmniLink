@@ -56,7 +56,7 @@ struct PhoneHome: View {
                     Color.black.opacity(0.28).ignoresSafeArea()
                     NearbyPicker(url:url,send:{targets in
                         chosen=nil
-                        if targets.isEmpty {transfer.send(url)} else {transfer.sendNearby(url,targets)}
+                        if targets.isEmpty {transfer.send(url)} else {transfer.sendNearby(url,targets,nearby)}
                     },cancel:{chosen=nil;ImportFiles.releaseCopies([url])})
                 }
             }
@@ -198,11 +198,12 @@ struct PhoneHome: View {
             }catch {self.failure(pipe,error)}
         }
     }
-    func sendNearby(_ url:URL,_ targets:[Destination]){
+    func sendNearby(_ url:URL,_ targets:[Destination],_ nearby:Nearby){
         let session=begin("Sending nearby")
         let queue=DispatchGroup(),alias=Nearby.alias
         for target in targets{
-            let pipe=PhonePipe()
+            let back=nearby.takeReturn(target)
+            let pipe=back ?? PhonePipe()
             group.append(pipe)
             results[target.name]="Waiting for approval"
             queue.enter()
@@ -216,11 +217,13 @@ struct PhoneHome: View {
                     let info=try PhoneFile(url.lastPathComponent,Int64(try file.seekToEnd()))
                     try file.seek(toOffset:0)
                     var last = -1
-                    try pipe.nearbySend(ip:target.ip,port:target.port,tag:target.tag,name:alias,file:info,source:file){done,total in
+                    let report:PhonePipe.Progress={done,total in
                         let pct=Int(100*Double(done)/Double(max(1,total)))
                         if pct==last{return};last=pct
                         DispatchQueue.main.async {self.mark(session,target.name,"\(pct)%")}
                     }
+                    if back != nil{try pipe.sendBack(name:alias,file:info,source:file,progress:report)}
+                    else{try pipe.nearbySend(ip:target.ip,port:target.port,tag:target.tag,name:alias,file:info,source:file,progress:report)}
                     DispatchQueue.main.async {
                         PhoneLog.record(info.name,info.bytes,"Sent")
                         self.mark(session,target.name,"Sent")

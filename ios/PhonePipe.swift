@@ -208,11 +208,13 @@ final class PhonePipe {
         try dest.synchronize()
     }
     static func tag(_ data:Data)->String {SHA256.hash(data:data).prefix(16).map{String(format:"%02x",$0)}.joined()}
+    private var remoteTag=""
     private func exchange(_ local:P256.KeyAgreement.PrivateKey,sending:Bool,expected:String?,discovery:Bool=false)throws {
         timeout(discovery ? 3 : 8)
         if !discovery{try rawWrite(local.publicKey.x963Representation)}
         let other=try rawRead(65)
-        if let expected, Self.tag(other) != expected {throw PipeError.network}
+        remoteTag=Self.tag(other)
+        if let expected, remoteTag != expected {throw PipeError.network}
         let secret=try local.sharedSecretFromKeyAgreement(with:P256.KeyAgreement.PublicKey(x963Representation:other))
         if discovery{try rawWrite(local.publicKey.x963Representation)}
         try handshake(secret.withUnsafeBytes{Data($0)},sending:sending)
@@ -246,10 +248,35 @@ final class PhonePipe {
         try write(Data(name.utf8))
         try push(file,source,progress)
     }
+    // The PC has already dialled this listener and proved its advertised identity.
+    // Leave the same channel open for a single user-initiated send in return.
+    private(set) var returnPC:(String,UInt16)?
+    func sendBack(name:String,file:PhoneFile,source:FileHandle,progress:Progress)throws{
+        guard returnPC != nil else{throw PipeError.network}
+        returnPC=nil
+        try write(Data(name.utf8))
+        try push(file,source,progress)
+    }
     func incoming(fd:Int32,key:P256.KeyAgreement.PrivateKey)throws->(String,PhoneFile){
+        guard let offer=try acceptNearby(fd:fd,key:key) else{throw PipeError.network}
+        return offer
+    }
+    func acceptNearby(fd:Int32,key:P256.KeyAgreement.PrivateKey)throws->(String,PhoneFile)?{
         peer=try track(fd)
         try exchange(key,sending:false,expected:nil)
-        guard let name=String(data:try read(26),encoding:.utf8),name.range(of:"^[A-Za-z0-9-]{1,26}$",options:.regularExpression) != nil else{throw PipeError.network}
+        timeout(6)
+        guard let name=String(data:try read(26),encoding:.utf8) else{throw PipeError.network}
+        if name=="?return"{
+            let fields=String(decoding:try read(80),as:UTF8.self).components(separatedBy:" ")
+            guard fields.count==2,fields[0].range(of:"^[A-Za-z0-9-]{1,26}-W-"+remoteTag+"$",options:.regularExpression) != nil,
+                  let port=UInt16(fields[1]),port>=1024 else{throw PipeError.network}
+            returnPC=(fields[0],port)
+            timeout(120)
+            try write(Data([4]))
+            return nil
+        }
+        timeout(120)
+        guard name.range(of:"^[A-Za-z0-9-]{1,26}$",options:.regularExpression) != nil else{throw PipeError.network}
         return (name,try metadata())
     }
     func saved()throws{try write(Data([3]))}

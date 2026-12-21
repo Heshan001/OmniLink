@@ -140,6 +140,7 @@ struct Destination:Identifiable {
     private var queries=[String:PhonePipe]()
     private var lastLookup=[String:TimeInterval]()
     private func resetQueries(){
+        closeReturns()
         for pipe in queries.values{pipe.cancel()}
         queries.removeAll();lastLookup.removeAll();verified.removeAll()
     }
@@ -247,20 +248,46 @@ struct Destination:Identifiable {
         }
     }
     private var handshakes=0
+    private var returns=[String:(pipe:PhonePipe,ip:String,until:TimeInterval)]()
+    private func closeReturns(){
+        for route in returns.values{route.pipe.finish()}
+        returns.removeAll()
+    }
+    func takeReturn(_ target:Destination)->PhonePipe?{
+        guard let route=returns.removeValue(forKey:target.id) else{return nil}
+        guard route.until>now,route.ip==target.ip,allowed(target.ip) else{route.pipe.finish();return nil}
+        return route.pipe
+    }
+    private func registerReturn(_ pipe:PhonePipe,_ ip:String,_ id:String,_ port:UInt16){
+        guard listener != nil,allowed(ip),valid(id),returns.count<12 || returns[id] != nil else{pipe.finish();return}
+        returns[id]?.pipe.finish()
+        returns[id]=(pipe,ip,now+14)
+        remember(Destination(id:id,ip:ip,port:port),direct:true)
+        DispatchQueue.main.asyncAfter(deadline:.now()+14){[weak self,weak pipe] in
+            guard let self,let pipe,self.returns[id]?.pipe === pipe else{return}
+            self.returns[id]=nil;pipe.finish()
+        }
+    }
     private func acceptOne(_ fd:Int32){
         var addr=sockaddr_in(),len=socklen_t(MemoryLayout<sockaddr_in>.size)
         let client=withUnsafeMutablePointer(to:&addr){p in p.withMemoryRebound(to:sockaddr.self,capacity:1){Darwin.accept(fd,$0,&len)}}
         guard client>=0 else{return}
         let n=addr.sin_addr.s_addr.bigEndian
         guard (!offer || incoming.finished),handshakes<4,n>>24==10 || n>>16==0xc0a8 || n>>20==0xac1,fcntl(client,F_SETFL,0)==0 else{Darwin.close(client);return}
+        let remoteIP=String(cString:inet_ntoa(addr.sin_addr))
         handshakes+=1
         let pipe=PhonePipe(),pair=key
         DispatchQueue.global().async {
-            let result=try? pipe.incoming(fd:client,key:pair)
+            let result=Result{try pipe.acceptNearby(fd:client,key:pair)}
             DispatchQueue.main.async {
                 self.handshakes-=1
-                guard let result,(!self.offer || self.incoming.finished),self.listener != nil else{pipe.finish();return}
-                self.incoming.receive("",accepted:(pipe,result.0,result.1))
+                guard case .success(let file)=result,self.listener != nil else{pipe.finish();return}
+                if let (id,port)=pipe.returnPC{
+                    self.registerReturn(pipe,remoteIP,id,port)
+                    return
+                }
+                guard let file,(!self.offer || self.incoming.finished) else{pipe.finish();return}
+                self.incoming.receive("",accepted:(pipe,file.0,file.1))
                 self.offer=true
             }
         }

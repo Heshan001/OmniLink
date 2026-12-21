@@ -29,6 +29,26 @@ import UniformTypeIdentifiers
         let callback=selection;selection=nil
         if !urls.isEmpty {callback?(urls)}
     }
+    func importDocuments(_ urls:[URL]){
+        source=nil
+        guard !urls.isEmpty else{finish([]);return}
+        preparing=true
+        let id=request,folder=Self.folder
+        Task{
+            let result=await Task.detached(priority:.userInitiated){
+                Result{try PickedDocuments.prepare(urls,in:folder)}
+            }.value
+            guard request==id else{if case .success(let files)=result{Self.releaseCopies(files)};return}
+            switch result{
+            case .success(let files): finish(files)
+            case .failure(let problem):
+                finish([])
+                self.error=(problem as? PickedDocuments.Problem) == .folder
+                    ? "Choose a file inside the folder. To share a whole folder, compress it in Files first."
+                    : "Could not open the selected file. Check that it has downloaded and there is space on this iPhone."
+            }
+        }
+    }
     func importPhotos(_ items:[PHPickerResult]){
         source=nil
         guard !items.isEmpty else {finish([]);return}
@@ -80,13 +100,13 @@ struct NativePicker:UIViewControllerRepresentable {
         let picker:ImportFiles
         init(_ picker:ImportFiles){self.picker=picker}
         func documentPickerWasCancelled(_ controller:UIDocumentPickerViewController){picker.finish([])}
-        func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]){picker.finish(urls)}
+        func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]){picker.importDocuments(urls)}
         func picker(_ picker:PHPickerViewController,didFinishPicking results:[PHPickerResult]){self.picker.importPhotos(results)}
     }
     func makeCoordinator()->Handler{Handler(picker)}
     func makeUIViewController(context:Context)->UIViewController{
         if source == .files {
-            let view=UIDocumentPickerViewController(forOpeningContentTypes:[.data],asCopy:false)
+            let view=UIDocumentPickerViewController(forOpeningContentTypes:[.item,.data,.content],asCopy:true)
             view.allowsMultipleSelection=picker.multiple
             view.delegate=context.coordinator;return view
         }
@@ -114,10 +134,10 @@ struct ImportPresentation:ViewModifier {
             }
             .overlay {
                 if picker.preparing {
-                    ProgressView("Preparing media…").padding(25).background(.regularMaterial,in:.rect(cornerRadius:24))
+                    ProgressView("Preparing selection…").padding(25).background(.regularMaterial,in:.rect(cornerRadius:24))
                 }
             }
-            .alert("Cannot select media",isPresented:Binding(get:{!picker.error.isEmpty},set:{if !$0{picker.error=""}})){
+            .alert("Cannot open selection",isPresented:Binding(get:{!picker.error.isEmpty},set:{if !$0{picker.error=""}})){
                 Button("OK"){picker.error=""}
             }message:{Text(picker.error)}
     }
