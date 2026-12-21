@@ -34,7 +34,7 @@ function historyList(short){
 function nearbyPanel(){
   const peers=state.peers||[];
   return '<section class="glass">'+title('Nearby devices · '+peers.length,button('rescan','Refresh','refresh','link'))+
-    (peers.map(p=>row(p.kind==='Windows'?'display':'phone',esc(p.name),esc(p.kind+' · '+p.ip),'send','teal')).join('')||
+    (peers.map(p=>row(p.kind==='Windows'?'display':'phone',esc(p.name),esc(p.kind+' · '+p.ip),state.ios&&p.id?'send:'+esc(p.id):'send','teal')).join('')||
     '<p>Looking for devices on this Wi-Fi… Keep OmniLink open on each device.</p>')+'</section>';
 }
 function homePanel(){

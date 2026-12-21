@@ -3,13 +3,6 @@ import SwiftUI
 import CryptoKit
 import Darwin
 
-struct Destination:Identifiable {
-    let id:String,ip:String,port:UInt16
-    var tag:String {String(id.suffix(32))}
-    var name:String {String(id.dropLast(35))}
-    var kind:String {id.contains("-W-") ? "Windows" : id.contains("-A-") ? "Android" : "iPhone"}
-}
-
 @MainActor final class Nearby:NSObject,ObservableObject,NetServiceDelegate,NetServiceBrowserDelegate {
     static let alias:String={
         let prefs=UserDefaults.standard
@@ -19,7 +12,7 @@ struct Destination:Identifiable {
         return String(label)
     }()
     static let type="_omnilink._tcp."
-    @Published var devices=[Destination]()
+    @Published private(set) var devices=[Destination]()
     @Published var offer=false
     let incoming=PhoneShare()
     private var service:NetService?
@@ -116,6 +109,7 @@ struct Destination:Identifiable {
               valid(fields[2]) else{return}
         let id=fields[2]
         if fields[1]=="X"{
+            if let route=returns[id],route.until>now{return}
             devices.removeAll{$0.id==id && $0.ip==ip && $0.port==port}
             lastSeen.removeValue(forKey:id);return
         }
@@ -131,8 +125,9 @@ struct Destination:Identifiable {
         if devices.count>=128 && !devices.contains(where:{$0.id==peer.id}){return}
         if direct{lastSeen[peer.id]=now}
         if devices.contains(where:{$0.id==peer.id && $0.ip==peer.ip && $0.port==peer.port}){return}
-        devices.removeAll{$0.id==peer.id || ($0.name==peer.name && $0.ip==peer.ip)}
-        devices.append(peer)
+        if let index=devices.firstIndex(where:{$0.id==peer.id || ($0.name==peer.name && $0.ip==peer.ip)}){
+            devices[index]=peer
+        }else{devices.append(peer)}
         if peer.kind=="Windows" && verified[peer.id]==nil{lookupPC(peer.ip,peer.port,peer.tag,seed:true)}
     }
     // Only query PCs discovered on this Wi-Fi. Check each new PC directly, one hop deep.
@@ -196,6 +191,29 @@ struct Destination:Identifiable {
         let finder=NetServiceBrowser();browser=finder;finder.delegate=self
         finder.searchForServices(ofType:Self.type,inDomain:"local.")
     }
+    // File-provider presentation can suspend the app. Ask the devices that
+    // were on Overview to identify themselves again without tearing down Bonjour.
+    func refreshRecipients(_ rows:[Destination]){
+        guard listener != nil else{return}
+        let previous=local
+        network()
+        if previous != local{
+            resetQueries();devices=[];lastSeen.removeAll();advertised=false
+            rescan();return
+        }
+        startBeacon()
+        if browser==nil || (devices.isEmpty && now-lastBrowse>3){browse()}
+        for peer in rows where allowed(peer.ip){
+            if let route=returns[peer.id],route.until>now,route.ip==peer.ip{
+                remember(Destination(id:peer.id,ip:route.ip,port:route.port),direct:true)
+            }
+            ping(peer.ip)
+            if peer.kind=="Windows" && !devices.contains(where:{$0.id==peer.id}){
+                lookupPC(peer.ip,peer.port,peer.tag,seed:false)
+            }
+        }
+        findMissingPCs()
+    }
     func rescan(){
         guard listener != nil else{return}
         let previous=local
@@ -248,7 +266,7 @@ struct Destination:Identifiable {
         }
     }
     private var handshakes=0
-    private var returns=[String:(pipe:PhonePipe,ip:String,until:TimeInterval)]()
+    private var returns=[String:(pipe:PhonePipe,ip:String,port:UInt16,until:TimeInterval)]()
     private func closeReturns(){
         for route in returns.values{route.pipe.finish()}
         returns.removeAll()
@@ -261,7 +279,7 @@ struct Destination:Identifiable {
     private func registerReturn(_ pipe:PhonePipe,_ ip:String,_ id:String,_ port:UInt16){
         guard listener != nil,allowed(ip),valid(id),returns.count<12 || returns[id] != nil else{pipe.finish();return}
         returns[id]?.pipe.finish()
-        returns[id]=(pipe,ip,now+14)
+        returns[id]=(pipe,ip,port,now+14)
         remember(Destination(id:id,ip:ip,port:port),direct:true)
         DispatchQueue.main.asyncAfter(deadline:.now()+14){[weak self,weak pipe] in
             guard let self,let pipe,self.returns[id]?.pipe === pipe else{return}
@@ -335,45 +353,48 @@ struct NearbyPicker:View {
     let url:URL
     let send:([Destination])->Void
     let cancel:()->Void
-    @State private var selected=Set<String>()
+    @State private var recipients:Recipients
+
+    init(url:URL,initial:Recipients,send:@escaping([Destination])->Void,cancel:@escaping()->Void){
+        self.url=url;self.send=send;self.cancel=cancel
+        _recipients=State(initialValue:initial)
+    }
+    private func refresh(){
+        recipients.merge(nearby.devices)
+        nearby.refreshRecipients(recipients.rows)
+    }
     var body:some View{
-        let targets=nearby.devices.filter{selected.contains($0.id)}
-        VStack(spacing:16){
+        let live=nearby.devices
+        let targets=recipients.targets(in:live)
+        let waiting = !recipients.selected.isEmpty && targets.isEmpty
+        VStack(spacing:14){
             HStack{
                 Text("Send nearby").font(.title2.bold())
                 Spacer()
-                Button("Refresh",systemImage:"arrow.clockwise"){nearby.rescan()}.labelStyle(.iconOnly)
+                Button("Refresh",systemImage:"arrow.clockwise"){refresh()}.labelStyle(.iconOnly)
             }
             Text(url.lastPathComponent).lineLimit(2).font(.subheadline)
             Text("You appear as "+Nearby.alias).foregroundStyle(.secondary).font(.footnote)
-            if nearby.devices.isEmpty {
+            if recipients.rows.isEmpty {
                 ProgressView().padding(.top,8)
                 Text("Looking for OmniLink on this Wi-Fi…").font(.subheadline)
             } else {
-                ScrollView{
-                    ForEach(nearby.devices){peer in
-                        Button{
-                            if !selected.insert(peer.id).inserted {selected.remove(peer.id)}
-                        }label:{
-                            HStack{
-                                Image(systemName:peer.kind=="Windows" ? "desktopcomputer":"iphone")
-                                VStack(alignment:.leading){
-                                    Text(peer.name).font(.headline)
-                                    Text(peer.kind+" · "+peer.ip).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName:selected.contains(peer.id) ? "checkmark.circle.fill":"circle")
-                            }.padding(12).background(.thinMaterial,in:.rect(cornerRadius:16))
-                        }
-                    }
-                }.frame(maxHeight:230)
+                RecipientRows(recipients:recipients,live:live){id in
+                    recipients.toggle(id)
+                    if !live.contains(where:{$0.id==id}){refresh()}
+                }
             }
-            Button("Send to \(targets.count)"){send(targets)}.buttonStyle(.glassProminent).disabled(targets.isEmpty)
+            Button(waiting ? "Waiting for devices" : "Send to "+String(targets.count)){
+                let current=recipients.targets(in:nearby.devices)
+                if !current.isEmpty{send(current)}else{refresh()}
+            }.buttonStyle(.glassProminent).disabled(targets.isEmpty)
             HStack{
                 Button("Phone QR"){send([])}
                 Spacer()
                 Button("Cancel",action:cancel)
             }.buttonStyle(.glass)
-        }.padding(22).frame(maxWidth:420).background(.regularMaterial,in:.rect(cornerRadius:28)).padding().onAppear{nearby.rescan()}
+        }.padding(22).frame(maxWidth:420).background(.regularMaterial,in:.rect(cornerRadius:28)).padding()
+        .onAppear{refresh()}
+        .onChange(of:nearby.devices){_,peers in recipients.merge(peers)}
     }
 }

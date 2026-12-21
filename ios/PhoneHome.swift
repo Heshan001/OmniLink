@@ -11,7 +11,10 @@ struct PhoneHome: View {
     var pair:(Bool)->Void
     @StateObject private var transfer=PhoneShare()
     @EnvironmentObject var nearby:Nearby
-    @State private var chosen:URL?
+    private struct Selection{
+        let url:URL,recipients:Recipients
+    }
+    @State private var chosen:Selection?
     @State private var scanning=false
     @State private var problem=""
     @State private var sharing=false
@@ -32,12 +35,18 @@ struct PhoneHome: View {
         .defaultScrollAnchor(.center,for:.alignment)
         } else {
             OverviewScreen(nearby:nearby) { action in
-                switch action {
-                case "send":
+                if action=="send" || action.hasPrefix("send:"){
+                    let id=action=="send" ? nil : String(action.dropFirst(5))
+                    let initial=Recipients(nearby.devices,preferred:id)
                     picker.begin(multiple:false){urls in
                         guard let url=urls.first else{return}
-                        problem="";chosen=url
+                        var recipients=initial
+                        recipients.merge(nearby.devices)
+                        problem="";chosen=Selection(url:url,recipients:recipients)
                     }
+                    return
+                }
+                switch action {
                 case "rescan": nearby.rescan()
                 case "updates": updates()
                 case "receive": scan()
@@ -51,10 +60,11 @@ struct PhoneHome: View {
             Button("OK"){problem=""}
         } message:{Text(problem)}
         .overlay {
-            if let url=chosen {
+            if let selection=chosen {
+                let url=selection.url
                 ZStack {
                     Color.black.opacity(0.28).ignoresSafeArea()
-                    NearbyPicker(url:url,send:{targets in
+                    NearbyPicker(url:url,initial:selection.recipients,send:{targets in
                         chosen=nil
                         if targets.isEmpty {transfer.send(url)} else {transfer.sendNearby(url,targets,nearby)}
                     },cancel:{chosen=nil;ImportFiles.releaseCopies([url])})
@@ -350,7 +360,7 @@ private struct OverviewScreen:UIViewRepresentable {
     func updateUIView(_ view:WKWebView,context:Context){
         let bridge=context.coordinator
         bridge.action=action
-        let peers=nearby.devices.map{["name":$0.name,"kind":$0.kind,"ip":$0.ip]}
+        let peers=nearby.devices.map{["id":$0.id,"name":$0.name,"kind":$0.kind,"ip":$0.ip]}
         if bridge.peers != peers{bridge.peers=peers;bridge.refresh()}
     }
     static func dismantleUIView(_ view:WKWebView,coordinator:Bridge){
