@@ -6,13 +6,33 @@ import CryptoKit
         let pipe=PhonePipe()
         defer {pipe.finish()}
         let args=CommandLine.arguments
-        if args[1]=="lookup" {
+        if args[1]=="files" {
+            let base=URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
+            let dest=base.appendingPathComponent("Staged")
+            let docs=["report.pdf","video.mp4","data.unrecognized","README","archive.zip","another/report.pdf"]
+            try FileManager.default.createDirectory(at:base.appendingPathComponent("another"),withIntermediateDirectories:true)
+            let items=try docs.map{item in
+                let path=base.appendingPathComponent(item)
+                try Data(item.utf8).write(to:path)
+                return path
+            }
+            let picked=try PickedDocuments.prepare(items,in:dest)
+            precondition(picked.count==docs.count)
+            for (index,item) in picked.enumerated(){
+                let data=try Data(contentsOf:item)
+                precondition(data==Data(docs[index].utf8) && item.lastPathComponent==items[index].lastPathComponent)
+            }
+            do{
+                _=try PickedDocuments.prepare([base.appendingPathComponent("another")],in:dest)
+                fatalError("Folder was accepted as a file")
+            }catch PickedDocuments.Problem.folder{}
+        }else if args[1]=="lookup" {
             let rows=try pipe.nearbyDirectory(ip:args[2],port:UInt16(args[3])!,tag:args[4],includePeers:true)
             precondition(rows.count==2 && rows[0]=="Laptop-W-"+args[4])
             let peer=rows[1].components(separatedBy:" ")
             let result=try PhonePipe().nearbyDirectory(ip:peer[0],port:UInt16(peer[1])!,tag:peer[2],includePeers:false)
             precondition(result==["Desktop-W-"+peer[2]])
-        }else if args[1]=="listen" {
+        }else if args[1]=="listen" || args[1]=="return" {
             let key=P256.KeyAgreement.PrivateKey()
             let fd=socket(AF_INET,SOCK_STREAM,0)
             var addr=sockaddr_in()
@@ -26,6 +46,16 @@ import CryptoKit
             precondition(ok)
             let info=String(UInt16(bigEndian:addr.sin_port))+" "+PhonePipe.tag(key.publicKey.x963Representation)
             try info.write(toFile:"ready",atomically:true,encoding:.utf8)
+            if args[1]=="return"{
+                let request=try pipe.acceptNearby(fd:accept(fd,nil,nil),key:key)
+                guard request == nil,let (id,port)=pipe.returnPC,id.hasPrefix("Desktop-W-"),port==60143 else{fatalError("Invalid PC")}
+                let handle=FileHandle(forReadingAtPath:"input")!
+                let bytes=try handle.seekToEnd()
+                try handle.seek(toOffset:0)
+                try pipe.sendBack(name:"Sky-Fox-ABC123",file:PhoneFile("return.bin",Int64(bytes)),source:handle,progress:{_,_ in})
+                try handle.close()
+                return
+            }
             let (_,file)=try pipe.incoming(fd:accept(fd,nil,nil),key:key)
             FileManager.default.createFile(atPath:"output",contents:nil)
             let handle=FileHandle(forWritingAtPath:"output")!

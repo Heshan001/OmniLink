@@ -24,7 +24,7 @@ export function nickname(){
 }
 
 // Bind the stream to the selected advertisement. The sender's display name is self-reported.
-async function channel(socket,identity,expected){
+async function channel(socket,identity,expected,waitForPeer=false){
  const sending=!!expected;
  socket.setNoDelay(true);
  socket.on('error',()=>{});
@@ -51,10 +51,11 @@ async function channel(socket,identity,expected){
    socket.once('drain',ok);socket.once('close',fail);
   });
  }
- await write(identity.key);
+ if(!waitForPeer)await write(identity.key);
  const remote=await read(65);
  ensure(remote[0]===4&&(!sending||tag(remote)===expected));
  const secret=identity.pair.computeSecret(remote);
+ if(waitForPeer)await write(identity.key);
  const local=crypto.randomBytes(32);
  await write(local);
  const other=await read(32);
@@ -124,6 +125,10 @@ export async function receive(socket,identity,approve,save,lookup){
   if(lookup&&(sender==='?nearby'||sender==='?self')){
    await put(Buffer.from(lookup(sender==='?nearby')));socket.end();return;
   }
+  await incomingFile(socket,sender,get,put,approve,save);
+ }catch(e){socket.destroy();throw e}
+}
+async function incomingFile(socket,sender,get,put,approve,save){
   ensure(aliasPattern.test(sender));
   const header=await get(263);
   const bytes=Number(header.readBigUInt64BE());
@@ -141,6 +146,24 @@ export async function receive(socket,identity,approve,save,lookup){
   }
   await save(info,chunks());
   await put(Buffer.of(3));socket.end();
+}
+
+// On one-way networks the PC may see an iPhone that cannot dial the PC.
+// Only talk to a locally advertised OmniLink iPhone. Check its key first,
+// then wait on this connection for a single explicit file offer.
+export async function returnLink(socket,identity,phoneTag,instance,port,approve,save,onOffer=()=>{}){
+ try{
+  const {get,put,expect}=await channel(socket,identity,phoneTag,true);
+  socket.setTimeout(6000);
+  await put(Buffer.from('?return'));
+  await put(Buffer.from(instance+' '+port));
+  await expect(4);
+  socket.setTimeout(19000);
+  const sender=(await get(26)).toString();
+  ensure(aliasPattern.test(sender));
+  onOffer();
+  socket.setTimeout(120000);
+  await incomingFile(socket,sender,get,put,approve,save);
  }catch(e){socket.destroy();throw e}
 }
 
@@ -209,7 +232,27 @@ export function discovery(adapter,instance,port,peers,create=dgram.createSocket,
 export function nearby({alias,dir,commit}){
  const receiving=new Map(),peers=new Map(),requests=new Map(),active=new Set(),sending=new Map(),history=[];
  const identity=keys();
- let server,closeDNS,ip,until=0,radio;
+ let server,closeDNS,ip,until=0,radio,returnTimer;
+ const resting=new Set(),nextReturn=new Map();
+ function callPhones(adapters,instance,port){
+  const now=Date.now();
+  for(const [addr,time] of nextReturn)if(time<=now)nextReturn.delete(addr);
+  for(const p of peers.values()){
+   if(resting.size>=16||nextReturn.size>=32)break;
+   if(p.kind!=='iPhone'||p.expires<=now||nextReturn.has(p.ip)||!adapters.some(a=>sameLAN(a,p.ip)))continue;
+   nextReturn.set(p.ip,now+9500);
+   const socket=net.createConnection({host:p.ip,port:p.port});
+   resting.add(socket);
+   const deadline=setTimeout(()=>socket.destroy(),6000);
+   function begin(){
+    ensure(active.size<8&&resting.has(socket));
+    resting.delete(socket);active.add(socket);
+   }
+   socket.once('connect',()=>clearTimeout(deadline));
+   returnLink(socket,identity,p.tag,instance,port,approve,save,begin)
+    .catch(()=>{}).finally(()=>{clearTimeout(deadline);resting.delete(socket);active.delete(socket)});
+  }
+ }
  const windows=new Set();
  function watch(res){
   windows.add(res);
@@ -218,6 +261,9 @@ export function nearby({alias,dir,commit}){
   res.once('close',()=>{clearInterval(timer);windows.delete(res)});
  }
  function stop(){
+  clearInterval(returnTimer);nextReturn.clear();
+  for(const socket of resting)socket.destroy();
+  resting.clear();
   radio?.stop();radio=null;closeDNS?.();closeDNS=null;peers.clear();server?.close();server=null;ip=null;
   for(const socket of active)socket.destroy();
   for(const offer of requests.values())offer.decide(false);
@@ -265,6 +311,7 @@ export function nearby({alias,dir,commit}){
    if(listener!==server)return;
    const port=listener.address().port;
    const channel=radio=presence(adapters,instance,port,peers);
+   returnTimer=setInterval(()=>callPhones(adapters,instance,port),1000);returnTimer.unref();
    const services=adapters.map(a=>discovery(a,instance,port,peers,undefined,channel.ask));
    closeDNS=()=>services.forEach(close=>close());
   });

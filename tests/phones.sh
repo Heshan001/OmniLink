@@ -3,7 +3,7 @@ set -euo pipefail
 repo="$PWD"
 stage="$(mktemp -d)"
 javac -encoding UTF-8 -d "$stage" android/app/src/main/java/app/omnilink/local/PhonePipe.java tests/PhoneTest.java
-xcrun swiftc -swift-version 5 ios/PhonePipe.swift tests/PhoneTest.swift -o "$stage/apple"
+xcrun swiftc -swift-version 5 ios/PhonePipe.swift ios/PickedDocuments.swift tests/PhoneTest.swift -o "$stage/apple"
 cd "$stage"
 ip="$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ {print $2}')")"
 android(){ java app.omnilink.local.PhoneTest "$@"; }
@@ -67,3 +67,18 @@ for phone in apple android; do
   wait "$pid"
   cd ..
 done
+echo "Check picker staging and Windows-initiated connection for iPhone sends"
+mkdir return-test
+cd return-test
+ln -s ../apple apple
+apple files
+head -c 1048583 /dev/urandom > input
+apple return "$ip" &
+pid=$!
+for i in {1..150}; do
+  [ -s ready ] && break
+  sleep 0.1
+done
+windows return "$ip" $(cat ready)
+wait "$pid"
+cmp input output

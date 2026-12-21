@@ -1,11 +1,21 @@
-import {keys,receive,transmit} from '../windows/nearby.mjs';
+import {keys,receive,transmit,returnLink} from '../windows/nearby.mjs';
 import fs from 'node:fs';
 import net from 'node:net';
 import {once} from 'node:events';
 import {pipeline} from 'node:stream/promises';
 import assert from 'node:assert/strict';
 const [op,ip,port,tag]=process.argv.slice(2);
-if(op==='directory'){
+if(op==='return'){
+ const pc=keys(),conn=net.createConnection({host:ip,port:Number(port)});
+ let accepted=false;
+ await returnLink(conn,pc,tag,'Desktop-W-'+pc.tag,60143,async meta=>{
+  assert.equal(meta.sender,'Sky-Fox-ABC123');assert.equal(meta.name,'return.bin');
+  assert(!fs.existsSync('output'));accepted=true;return true;
+ },async(meta,chunks)=>{
+  assert(accepted);await pipeline(chunks,fs.createWriteStream('output'));
+ });
+ assert(accepted);
+}else if(op==='directory'){
  const laptop=keys(),pc=keys();
  const confirm=net.createServer(),seed=net.createServer();
  const fail=()=>{throw Error('Unexpected file request')};
