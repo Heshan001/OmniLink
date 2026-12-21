@@ -17,7 +17,7 @@ const title=(name,extra='')=>`<div class="title"><h2>${name}</h2>${extra}</div>`
 const row=(i,name,detail,action,color='')=>`<button class="row" data-a="${action}">${tile(i,color)}<div><strong>${name}</strong><small>${detail}</small></div>${icon('right',17)}</button>`;
 const quick=(a,name,i,color)=>button(a,tile(i,color)+name,null,'glass quick');
 const pair=()=>button('pair','Connect to PC','plus','btn primary');
-const actions=()=>`<div class="flex">${button('send','Send file','send','btn primary')}${button('waiting','Receive','down')}</div>`;
+const actions=()=>`<div class="flex">${button('send','Send files','send','btn primary')}${button('waiting','Receive','down')}</div>`;
 const path=()=>state.ios?'Files → On My iPhone → OmniLink':'Downloads → OmniLink';
 const device=()=>row('phone',esc(state.name),'This phone · '+esc(state.os),'info','teal');
 const pc=()=>row('display','Windows PC','Connect to PC','pair');
@@ -61,7 +61,7 @@ function content(){
   case 'home':return homePanel();
   case 'waiting':return `<section class="glass panel"><h2>${esc(state.name)}</h2><p>Keep OmniLink open. On the sending device, choose this name under Send nearby. Check the sender and file before you approve the request.</p><p>Files go to ${path()}.</p>${button('home','Back to Overview','home','btn primary')}</section>
     <section class="glass panel"><h2>Have a phone QR code?</h2><p>Use this only if the sender chose Phone QR.</p>${button('receive','Scan phone QR','qr')}</section>`;
-  case 'transfer':return `<section class="glass panel"><h2>QuickSend</h2><p>Choose a file, then select nearby phones and PCs. No pairing needed.</p>${actions()}</section>
+  case 'transfer':return `<section class="glass panel"><h2>QuickSend</h2><p>Choose one or more files, then select nearby phones and PCs. No pairing needed.</p>${actions()}</section>
     <div class="segment">${['All','Sent','Received'].map(f=>button('filter:'+f,f,null,filter===f?'selected':'')).join('')}</div>
     <section class="glass files">${title('Transfer history')}${historyList(false)}</section>
     <section class="glass panel"><h3>Where files are saved</h3><p>${path()}</p>${button('guide','Sharing guide','grid')}</section>`;
@@ -82,7 +82,7 @@ function content(){
     ${clearing?'<div class="flex">'+button('cancel','Cancel')+button('confirm','Clear history',null,'btn primary')+'</div>':''}</section>
     <section class="glass">${row('phone','My phone','System and storage','info','teal')}${row('grid','How to share','Phones and Windows','guide')}</section>
     <section class="glass">${row('refresh','Check for updates','OmniLink Mobile · v'+esc(state.version),'updates')}</section>`;
-  case 'guide':return `<section class="glass"><details open><summary>Send to nearby devices</summary><p>Open OmniLink on the same private Wi-Fi. Tap Send file, choose a file and select one or more devices. Check the names before you send. Keep the apps open. For older phones use Phone QR.</p></details>
+  case 'guide':return `<section class="glass"><details open><summary>Send to nearby devices</summary><p>Open OmniLink on the same private Wi-Fi. Tap Send files, choose files or media, then select one or more devices. Each file is approved separately. Check the names before you send. Keep the apps open. For QR transfers, scan one code per file.</p></details>
     <details><summary>Receive a file</summary><p>Approve the incoming request. For a phone QR code, tap Receive → Scan phone QR. Check the name and size before saving. Find the file in ${path()}.</p></details>
     <details><summary>Pair a Windows PC</summary><p>Open Pair device on Windows. On your phone choose Pair PC and scan the computer’s QR code. Check the matching digits before approving.</p></details>
     <details><summary>Connection trouble</summary><p>Use the same Wi-Fi, allow camera and local network access, and try a new code. Guest networks may isolate devices.</p></details></section>${actions()}`;

@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
     @Published var choose=false
     @Published var source:Source?
     @Published var preparing=false
+    @Published var preparation="Preparing selection…"
     @Published var error=""
     private var selection:(([URL])->Void)?
     private var request=UUID()
@@ -18,6 +19,7 @@ import UniformTypeIdentifiers
     init(){try? FileManager.default.removeItem(at:Self.folder)}
     func begin(selected:@escaping([URL])->Void){
         guard !preparing,source==nil else{return}
+        preparation="Preparing selection…"
         selection=selected;choose=true;request=UUID()
     }
     func reset(){
@@ -56,7 +58,9 @@ import UniformTypeIdentifiers
         Task {
             var urls=[URL]()
             do {
-                for item in items {
+                for (index,item) in items.enumerated() {
+                    guard request==id else{Self.releaseCopies(urls);return}
+                    preparation="Preparing "+String(index+1)+" of "+String(items.count)+"…"
                     let provider=item.itemProvider
                     guard let type=provider.registeredTypeIdentifiers.first(where:{
                         guard let t=UTType($0) else{return false}
@@ -135,7 +139,10 @@ struct ImportPresentation:ViewModifier {
             }
             .overlay {
                 if picker.preparing {
-                    ProgressView("Preparing selection…").padding(25).background(.regularMaterial,in:.rect(cornerRadius:24))
+                    VStack(spacing:14){
+                        ProgressView(picker.preparation)
+                        Button("Cancel",role:.cancel){picker.reset()}
+                    }.padding(25).background(.regularMaterial,in:.rect(cornerRadius:24))
                 }
             }
             .alert("Cannot open selection",isPresented:Binding(get:{!picker.error.isEmpty},set:{if !$0{picker.error=""}})){
