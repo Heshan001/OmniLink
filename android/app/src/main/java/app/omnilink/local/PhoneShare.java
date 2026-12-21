@@ -81,6 +81,7 @@ final class PhoneShare {
                     detail.setText("On the other phone, tap Receive and scan within 2 minutes. Keep this code private.");
                 });
             },this::progress);
+            Dashboard.record(app,file,"Sent");
         }
     }
     private void receive(String code)throws Exception{
@@ -115,6 +116,7 @@ final class PhoneShare {
             saved=true;
         }finally{if(!saved)resolver.delete(dest,null,null);}
         try{pipe.saved();}catch(Exception ignored){}
+        Dashboard.record(app,file,"Received");
         finish("File received","Saved in Downloads → OmniLink\n"+file.name);
     }
     private void finish(String title,String message){

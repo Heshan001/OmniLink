@@ -6,6 +6,7 @@ app="$stage/Payload/OmniLink.app"
 mkdir -p "$app" dist
 out="$PWD/dist/OmniLink-unsigned.ipa"
 cp ios/Info.plist "$app/"
+bash ios/dashboard.sh "$app"
 plutil -lint "$app/Info.plist"
 xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -target arm64-apple-ios26.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" ios/OmniLink.swift ios/Transfer.swift ios/PhonePipe.swift ios/PhoneHome.swift -o "$app/OmniLink"
 xcrun swift ios/Icon.swift "$app"

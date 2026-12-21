@@ -107,6 +107,7 @@ public class Main extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
+        if(dashboard!=null)dashboard.refresh();
         if(awaitingOverlay){
             awaitingOverlay=false;
             if(Settings.canDrawOverlays(this))startForegroundService(new Intent(this,Bubble.class));
@@ -115,9 +116,17 @@ public class Main extends Activity {
     }
 
     private PhoneShare direct;
+    private Dashboard dashboard;
+    private boolean pendingRemote;
     private boolean onHome,scanPhone;
     @Override public void onBackPressed(){
-        if(onHome){super.onBackPressed();return;}
+        if(onHome&&dashboard!=null){
+            Dashboard current=dashboard;
+            current.evaluateJavascript("window.homeBack?.()",result->{
+                if(current==dashboard&&!"true".equals(result))moveTaskToBack(true);
+            });
+            return;
+        }
         if(direct!=null||web!=null){
             new android.app.AlertDialog.Builder(this).setTitle(direct!=null?"Cancel transfer?":"Leave PC session?")
                 .setNegativeButton("Stay",null).setPositiveButton("Leave",(d,n)->{
@@ -128,9 +137,17 @@ public class Main extends Activity {
     }
     @Override protected void onDestroy(){
         if(direct!=null)direct.close();
+        closeDashboard();
         super.onDestroy();
     }
+    private void closeDashboard(){
+        if(dashboard==null)return;
+        ((ViewGroup)dashboard.getParent()).removeView(dashboard);
+        dashboard.removeJavascriptInterface("HomeActions");
+        dashboard.destroy();dashboard=null;
+    }
     private void card(){
+        closeDashboard();
         sessionReady=false;
         onHome=false;linkInput=null;
         if(web!=null){web.stopLoading();web.removeJavascriptInterface("OmniAndroid");web.destroy();web=null;}
@@ -153,21 +170,25 @@ public class Main extends Activity {
     private void home(){
         if(direct!=null){direct.close();direct=null;}
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        card();onHome=true;scanPhone=false;
-        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.mark);root.addView(logo,dp(68),dp(68));
-        text("OmniLink",30,true);
-        text("PHONE TO PHONE",12,true).setTextColor(0xff1855c9);
-        text("Share directly with a nearby phone on the same Wi-Fi.",16,false);
-        action("↑    Send file",true,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),55));
-        action("↓    Receive",false,()->{
-            scanPhone=true;
-            new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-                .setOrientationLocked(false).setBeepEnabled(false).setPrompt("Scan the code on the sending phone").initiateScan();
-        });
-        text("WINDOWS",12,true).setTextColor(0xff516281);
-        action("Connect to PC  ›",false,()->start(null));
-        text("Remote control, PC files and more",13,false).setTextColor(0xff526484);
+        if(web!=null){web.removeJavascriptInterface("OmniAndroid");root.removeView(web);web.destroy();web=null;}
+        closeDashboard();
+        onHome=true;sessionReady=false;scanPhone=false;pendingRemote=false;linkInput=null;
+        root=base();
+        dashboard=new Dashboard(this);root.addView(dashboard,-1,-1);setContentView(root);
+    }
+    void dashboardAction(Dashboard source,String action){
+        if(!onHome||source!=dashboard)return;
+        switch(action){
+            case "pair": case "control":
+                pendingRemote="control".equals(action);start(null);break;
+            case "send":
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),55);break;
+            case "receive":
+                scanPhone=true;
+                new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                    .setOrientationLocked(false).setBeepEnabled(false).setPrompt("Scan the code on the sending phone").initiateScan();break;
+        }
     }
     private void phone(Uri uri,String code){
         card();getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -309,7 +330,12 @@ public class Main extends Activity {
         private File temp;private String label;
         @JavascriptInterface public int battery(){return getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);}
         @JavascriptInterface public void haptic(){runOnUiThread(()->{if(web!=null)web.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);});}
-        @JavascriptInterface public void ready(){runOnUiThread(()->{sessionReady=true;deliver();});}
+        @JavascriptInterface public void ready(){runOnUiThread(()->{
+            if(web==null)return;
+            sessionReady=true;
+            if(pendingRemote){pendingRemote=false;web.evaluateJavascript("window.omniPage('remote')",null);}
+            deliver();
+        });}
         @JavascriptInterface public void bubble(){runOnUiThread(()->toggleOverlay());}
         @JavascriptInterface public boolean floating(){return Bubble.showing;}
         @JavascriptInterface public void disconnect(){runOnUiThread(()->{stopService(new Intent(Main.this,Transfer.class));stopService(new Intent(Main.this,Bubble.class));home();});}

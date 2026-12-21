@@ -61,6 +61,7 @@ jobs:
           apk=android/app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
           unzip -l "$apk"
+          unzip -p "$apk" assets/dashboard.js | grep -F 'Recent transfers' >/dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" dex packages --defined-only "$apk" > "$RUNNER_TEMP/classes.txt"
           grep -F 'app.omnilink.local.Main' "$RUNNER_TEMP/classes.txt" | head -n 10
           grep -Eq 'app[.]omnilink[.]local[.]Main$' "$RUNNER_TEMP/classes.txt"
@@ -94,6 +95,7 @@ jobs:
         run: |
           unzip -p dist/OmniLink-unsigned.ipa Payload/OmniLink.app/OmniLink > "$RUNNER_TEMP/OmniLink"
           xcrun lipo "$RUNNER_TEMP/OmniLink" -verify_arch arm64
+          unzip -p dist/OmniLink-unsigned.ipa Payload/OmniLink.app/dashboard/dashboard.js | grep -F 'Recent transfers' >/dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: ios-unsigned

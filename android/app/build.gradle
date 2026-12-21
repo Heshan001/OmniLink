@@ -6,8 +6,8 @@ android {
         applicationId 'app.omnilink.local'
         minSdk 29
         targetSdk 35
-        versionCode 4
-        versionName '0.4'
+        versionCode 5
+        versionName '0.5'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -15,3 +15,16 @@ android {
     }
 }
 dependencies { implementation 'com.journeyapps:zxing-android-embedded:4.3.0' }
+
+def dashboardDir=layout.buildDirectory.dir('generated/overview')
+def bundleDashboard=tasks.register('bundleDashboard',Sync) {
+    from('../../mobile') { include 'index.html','dashboard.css','dashboard.js' }
+    from('../../web') { include 'logo.svg','art.svg' }
+    from('../../web') {
+        include 'icons.js'
+        filter { line -> line.replace('export const icon=', 'const icon=') }
+    }
+    into dashboardDir
+}
+android.sourceSets.main.assets.srcDir(dashboardDir)
+tasks.named('preBuild').configure { dependsOn bundleDashboard }

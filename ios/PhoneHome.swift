@@ -1,30 +1,47 @@
 import SwiftUI
+import WebKit
 import UniformTypeIdentifiers
 import VisionKit
 import AVFoundation
 import CoreImage.CIFilterBuiltins
 
 struct PhoneHome: View {
-    var pair:()->Void
+    var pair:(Bool)->Void
     @StateObject private var transfer=PhoneShare()
     @State private var choosing=false
     @State private var scanning=false
     @State private var problem=""
     @State private var sharing=false
     var body: some View {
+        Group {
+        if transfer.active {
         ScrollView {
             VStack(spacing:18) {
                 Image(systemName:"link")
                     .font(.system(size:36,weight:.semibold)).foregroundStyle(.white)
                     .frame(width:74,height:74).background(.blue.gradient,in:.rect(cornerRadius:21))
                 Text("OmniLink").font(.largeTitle.bold())
-                if transfer.active { status } else { actions }
+                status
             }.frame(maxWidth:500).padding(24)
                 .glassEffect(.regular,in:.rect(cornerRadius:34))
                 .padding(.horizontal,20).padding(.vertical,36)
         }.scrollBounceBehavior(.basedOnSize)
         .defaultScrollAnchor(.center,for:.alignment)
         .environment(\.colorScheme,.light)
+        } else {
+            OverviewScreen { action in
+                switch action {
+                case "send": choosing=true
+                case "receive": scan()
+                case "control","pair": pair(action=="control")
+                default: break
+                }
+            }
+        }
+        }
+        .alert("OmniLink",isPresented:Binding(get:{!problem.isEmpty},set:{if !$0 {problem=""}})){
+            Button("OK"){problem=""}
+        } message:{Text(problem)}
         .fileImporter(isPresented:$choosing,allowedContentTypes:[.item]) { result in
             if case .success(let url)=result {problem="";transfer.send(url)}
             else if case .failure(let error)=result,(error as NSError).code != NSUserCancelledError {problem="Choose a readable file in Files."}
@@ -45,25 +62,12 @@ struct PhoneHome: View {
         .sheet(isPresented:$sharing){if let file=transfer.savedURL {Share(file:file)}}
         .onDisappear {if !sharing {transfer.stop()} }
     }
-    @ViewBuilder private var actions:some View {
-        Text("PHONE TO PHONE").font(.caption.bold()).tracking(1.4).foregroundStyle(.blue)
-        Text("Share directly with a nearby phone on the same Wi-Fi.").foregroundStyle(.secondary).multilineTextAlignment(.center)
-        Button {choosing=true} label:{
-            Label("Send file",systemImage:"arrow.up.circle.fill").frame(maxWidth:.infinity)
-        }.buttonStyle(.glassProminent).controlSize(.large)
-        Button {
-            Task {
-                if DataScannerViewController.isSupported,await AVCaptureDevice.requestAccess(for:.video),DataScannerViewController.isAvailable {
-                    scanning=true
-                }else {problem="Allow camera access in Settings to scan a phone’s code."}
-            }
-        } label:{Label("Receive",systemImage:"qrcode.viewfinder").frame(maxWidth:.infinity)}
-            .buttonStyle(.glass).controlSize(.large)
-        if !problem.isEmpty {Text(problem).font(.callout).multilineTextAlignment(.center)}
-        Divider()
-        Button(action:pair){Label("Connect to PC",systemImage:"desktopcomputer").frame(maxWidth:.infinity)}
-            .buttonStyle(.glass).controlSize(.large)
-        Text("Remote control, PC files and more").font(.footnote).foregroundStyle(.secondary)
+    private func scan(){
+        Task {
+            if DataScannerViewController.isSupported,await AVCaptureDevice.requestAccess(for:.video),DataScannerViewController.isAvailable {
+                scanning=true
+            }else {problem="Allow camera access in Settings to scan a phone’s code."}
+        }
     }
     @ViewBuilder private var status:some View {
         Text(transfer.title).font(.title2.bold())
@@ -171,7 +175,7 @@ struct PhoneHome: View {
                 try pipe.send(ip:PhonePipe.wifi(),file:file,source:source,offer:{ code in
                     DispatchQueue.main.async {if self.current===pipe {self.display(code,file)}}
                 },progress:self.progress(pipe,"Sending"))
-                DispatchQueue.main.async {self.end(pipe,"File sent","The other phone saved your file.")}
+                DispatchQueue.main.async {PhoneLog.record(file.name,file.bytes,"Sent");self.end(pipe,"File sent","The other phone saved your file.")}
             }catch {self.failure(pipe,error)}
         }
     }
@@ -204,8 +208,80 @@ struct PhoneHome: View {
                 let final=manager.fileExists(atPath:target.path) ? docs.appendingPathComponent(String(UUID().uuidString.prefix(6))+"-"+safeName) : target
                 try manager.moveItem(at:temporary,to:final)
                 try? pipe.saved()
-                DispatchQueue.main.async {self.end(pipe,"File received","Files → On My iPhone → OmniLink\n"+final.lastPathComponent,final)}
+                DispatchQueue.main.async {PhoneLog.record(final.lastPathComponent,file.bytes,"Received");self.end(pipe,"File received","Files → On My iPhone → OmniLink\n"+final.lastPathComponent,final)}
             }catch {self.failure(pipe,error)}
         }
+    }
+}
+
+private enum PhoneLog {
+    static let prefs=UserDefaults.standard
+    static var remember:Bool { prefs.object(forKey:"direct.remember") as? Bool ?? true }
+    static var history:[[String:Any]] { prefs.array(forKey:"direct.history") as? [[String:Any]] ?? [] }
+    static func record(_ name:String,_ bytes:Int64,_ direction:String){
+        guard remember else {return}
+        var records=history
+        records.insert(["name":name,"bytes":bytes,"direction":direction,"time":Date().timeIntervalSince1970*1000],at:0)
+        prefs.set(Array(records.prefix(20)),forKey:"direct.history")
+    }
+}
+
+private struct OverviewScreen:UIViewRepresentable {
+    var action:(String)->Void
+    @MainActor final class Bridge:NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        var action:(String)->Void
+        weak var web:WKWebView?
+        init(_ action:@escaping (String)->Void){ self.action=action }
+        @objc func refresh(){
+            let device=UIDevice.current
+            device.isBatteryMonitoringEnabled=true
+            let disk=try? FileManager.default.attributesOfFileSystem(forPath:NSHomeDirectory())
+            let ip=(try? PhonePipe.wifi()) ?? ""
+            let data:[String:Any]=[
+                "name":device.model,"ios":true,"os":"iOS "+device.systemVersion,
+                "battery":Int((device.batteryLevel*100).rounded()),"ip":ip,"wifi":!ip.isEmpty,
+                "total":(disk?[.systemSize] as? NSNumber)?.int64Value ?? 0,
+                "free":(disk?[.systemFreeSize] as? NSNumber)?.int64Value ?? 0,
+                "remember":PhoneLog.remember,"dark":PhoneLog.prefs.bool(forKey:"direct.dark"),
+                "history":PhoneLog.history
+            ]
+            web?.callAsyncJavaScript("window.overview?.(data)",arguments:["data":data],in:nil,in:.page,completionHandler:nil)
+        }
+        func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage){
+            guard message.frameInfo.isMainFrame,message.webView===web,let task=message.body as? String else {return}
+            let prefs=PhoneLog.prefs
+            switch task {
+            case "theme":prefs.set(!prefs.bool(forKey:"direct.dark"),forKey:"direct.dark")
+            case "remember":prefs.set(!PhoneLog.remember,forKey:"direct.remember")
+            case "confirm":prefs.removeObject(forKey:"direct.history")
+            case "refresh":break
+            default:action(task);return
+            }
+            refresh()
+        }
+        func webView(_ webView:WKWebView,decidePolicyFor nav:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
+            decisionHandler(nav.request.url?.isFileURL==true && nav.navigationType == .other ? .allow:.cancel)
+        }
+    }
+    func makeCoordinator()->Bridge{Bridge(action)}
+    func makeUIView(context:Context)->WKWebView{
+        let config=WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(context.coordinator,name:"dashboard")
+        let web=WKWebView(frame:.zero,configuration:config)
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.isOpaque=false
+        web.navigationDelegate=context.coordinator
+        context.coordinator.web=web
+        NotificationCenter.default.addObserver(context.coordinator,selector:#selector(Bridge.refresh),name:UIApplication.didBecomeActiveNotification,object:nil)
+        let dir=Bundle.main.bundleURL.appendingPathComponent("dashboard",isDirectory:true)
+        web.loadFileURL(dir.appendingPathComponent("index.html"),allowingReadAccessTo:dir)
+        return web
+    }
+    func updateUIView(_ view:WKWebView,context:Context){context.coordinator.action=action}
+    static func dismantleUIView(_ view:WKWebView,coordinator:Bridge){
+        NotificationCenter.default.removeObserver(coordinator)
+        view.configuration.userContentController.removeScriptMessageHandler(forName:"dashboard")
+        view.stopLoading()
     }
 }

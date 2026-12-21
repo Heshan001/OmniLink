@@ -2,6 +2,10 @@ name: Phone startup
 on:
   workflow_dispatch:
     inputs:
+      ios_only:
+        description: Skip Android emulator
+        type: boolean
+        default: false
       android_only:
         description: Skip iPhone Simulator
         type: boolean
@@ -14,6 +18,7 @@ permissions:
   actions: read
 jobs:
   android:
+    if: inputs.ios_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -54,16 +59,18 @@ jobs:
           adb shell input keyevent 82
           adb install app-debug.apk
           adb shell am start -W -n app.omnilink.local/.Main
-          sleep 3
+          sleep 7
           adb shell uiautomator dump /sdcard/home.xml
           adb pull /sdcard/home.xml
           adb exec-out screencap -p > android.png
           grep -q 'Send file' home.xml
           grep -q 'Receive' home.xml
-          grep -q 'Connect to PC' home.xml
+          grep -q 'Overview' home.xml
+          grep -q 'Recent transfers' home.xml
+          grep -q 'Settings' home.xml
           python3 - <<'PY'
           import subprocess, re, xml.etree.ElementTree as ET
-          node=next(n for n in ET.parse('home.xml').iter('node') if 'Connect to PC' in n.get('text',''))
+          node=next(n for n in ET.parse('home.xml').iter('node') if 'Pair PC' in (n.get('text','')+n.get('content-desc','')))
           x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
           subprocess.check_call(['adb','shell','input','tap',str((x+r)//2),str((y+b)//2)])
           PY
@@ -71,14 +78,16 @@ jobs:
           adb shell uiautomator dump /sdcard/pc.xml
           adb shell cat /sdcard/pc.xml | grep 'Scan QR code' > /dev/null
           adb shell input keyevent 4
-          sleep 1
+          sleep 4
           adb shell uiautomator dump /sdcard/back.xml
           adb shell cat /sdcard/back.xml | grep 'Send file' > /dev/null
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android-start
-          path: android.png
+          path: |
+            android.png
+            home.xml
           retention-days: 1
   ios:
     if: inputs.android_only != true
@@ -94,13 +103,14 @@ jobs:
           xcrun simctl boot "$id"
           mkdir -p OmniLink.app
           cp ios/Info.plist OmniLink.app/
+          bash ios/dashboard.sh OmniLink.app
           plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator OmniLink.app/Info.plist
           xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-ios26.0-simulator" -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" ios/OmniLink.swift ios/Transfer.swift ios/PhonePipe.swift ios/PhoneHome.swift -o OmniLink.app/OmniLink
           codesign --sign - OmniLink.app
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" OmniLink.app
           xcrun simctl launch "$id" app.omnilink.local
-          sleep 10
+          sleep 20
           xcrun simctl io "$id" screenshot ios.png
       - uses: actions/upload-artifact@v4
         with:

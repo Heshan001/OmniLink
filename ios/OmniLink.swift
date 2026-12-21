@@ -26,7 +26,7 @@ struct OmniLink: App {
                             if client.ready { bar } else { Button("Back to pairing") { client.reset(); link = "" }.buttonStyle(.glass).padding(8) }
                         }
                 } else if !pairing {
-                    PhoneHome { pairing=true }
+                    PhoneHome { remote in client.openRemote=remote;pairing=true }
                 } else {
                     ScrollView {
                     VStack(spacing: 20) {
@@ -166,6 +166,7 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
     @Published var message = ""
     @Published var page = "home"
     @Published var ready = false
+    var openRemote=false
     @Published var choosing = false
     private var selection: [URL] = []
     private let transfer = TransferController()
@@ -267,6 +268,7 @@ final class Client: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMe
             if text=="disconnect" {reset();return}
             page=Self.tabs.contains(where:{$0.key==text}) ? text : "more"
             ready=true
+            if openRemote {openRemote=false;select("remote")}
             UIDevice.current.isBatteryMonitoringEnabled=true
             let percent=Int(UIDevice.current.batteryLevel*100)
             web?.evaluateJavaScript("window.omniBattery?.(\(percent))")
