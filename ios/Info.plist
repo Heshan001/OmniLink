@@ -6,8 +6,8 @@
 <key>CFBundleName</key><string>OmniLink</string>
 <key>CFBundleDisplayName</key><string>OmniLink</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>13</string>
-<key>CFBundleShortVersionString</key><string>0.7.6</string>
+<key>CFBundleVersion</key><string>14</string>
+<key>CFBundleShortVersionString</key><string>0.7.7</string>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
 <key>UIDeviceFamily</key><array><integer>1</integer></array>
@@ -20,6 +20,7 @@
 <key>LSRequiresIPhoneOS</key><true/>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+<key>NSPhotoLibraryAddUsageDescription</key><string>Add photos and videos you accept in OmniLink to your Photos library.</string>
 <key>NSCameraUsageDescription</key><string>Scan a nearby phone’s transfer code or your PC’s pairing code.</string>
 <key>NSBonjourServices</key><array><string>_omnilink._tcp</string></array>
 <key>NSLocalNetworkUsageDescription</key><string>Share files directly between phones on Wi-Fi or connect to your Windows PC.</string>

@@ -1,6 +1,6 @@
 {
   "name": "omnilink-local",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "private": true,
   "license": "MIT",
   "engines": { "node": ">=22" },

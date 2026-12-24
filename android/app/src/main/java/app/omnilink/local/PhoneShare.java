@@ -96,9 +96,14 @@ final class PhoneShare {
         if(file.bytes>Environment.getExternalStorageDirectory().getUsableSpace()){
             finish("Not enough space","Free up storage and try again.");return;
         }
+        int dot=file.name.lastIndexOf('.');
+        String mime=Dashboard.gallery(app)&&dot>0 ? android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(file.name.substring(dot+1).toLowerCase(java.util.Locale.ROOT)) : null;
+        boolean imageFile=mime!=null&&mime.startsWith("image/"),video=mime!=null&&mime.startsWith("video/");
+        String folder=imageFile?"Pictures":video?"Movies":"Downloads";
         update(()->{
             prompt=new AlertDialog.Builder(app).setTitle("Incoming file")
-                .setMessage((pipe.sender==null?"":"From "+pipe.sender+"\n")+file.name+"\n"+Formatter.formatFileSize(app,file.bytes)+"\n\nAccept to save to Downloads → OmniLink.")
+                .setMessage((pipe.sender==null?"":"From "+pipe.sender+"\n")+file.name+"\n"+Formatter.formatFileSize(app,file.bytes)+"\n\nAccept to save to "+folder+" → OmniLink.")
                 .setPositiveButton("Accept",(d,n)->{approved=true;consent.countDown();})
                 .setNegativeButton("Decline",(d,n)->consent.countDown())
                 .setOnCancelListener(d->consent.countDown()).show();
@@ -109,7 +114,18 @@ final class PhoneShare {
         row.put(MediaStore.Downloads.DISPLAY_NAME,file.name);
         row.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/OmniLink");
         row.put(MediaStore.Downloads.IS_PENDING,1);
-        Uri dest=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,row);
+        Uri dest=null;
+        String location="Downloads → OmniLink";
+        if(imageFile||video){
+            ContentValues media=new ContentValues(row);
+            media.put(MediaStore.MediaColumns.MIME_TYPE,mime);
+            media.put(MediaStore.MediaColumns.RELATIVE_PATH,(imageFile?Environment.DIRECTORY_PICTURES:Environment.DIRECTORY_MOVIES)+"/OmniLink");
+            try{
+                dest=resolver.insert(imageFile?MediaStore.Images.Media.EXTERNAL_CONTENT_URI:MediaStore.Video.Media.EXTERNAL_CONTENT_URI,media);
+            }catch(RuntimeException unavailable){ /* Some providers reject unsupported formats. */ }
+            if(dest!=null)location=folder+" → OmniLink";
+        }
+        if(dest==null)dest=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,row);
         if(dest==null)throw new IOException();
         boolean saved=false;
         try{
@@ -122,8 +138,8 @@ final class PhoneShare {
             if(resolver.update(dest,row,null,null)!=1)throw new IOException();
             saved=true;
         }finally{if(!saved)resolver.delete(dest,null,null);}
-        Dashboard.record(app,file,"Received");
-        finish("File received","Saved in Downloads → OmniLink\n"+file.name);
+        Dashboard.record(app,file,"Received",location);
+        finish("File received","Saved in "+location+"\n"+file.name);
         try{pipe.saved();}catch(Exception ignored){}
     }
     private void finish(String title,String message){

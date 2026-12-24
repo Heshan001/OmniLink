@@ -2,6 +2,8 @@
 set -euo pipefail
 repo="$PWD"
 stage="$(mktemp -d)"
+xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macosx14.0" ios/ReceivedMedia.swift tests/ReceivedMediaTest.swift -o "$stage/media"
+"$stage/media"
 xcrun swiftc -swift-version 5 ios/Recipients.swift tests/RecipientsTest.swift -o "$stage/recipients"
 "$stage/recipients"
 javac -encoding UTF-8 -d "$stage" android/app/src/main/java/app/omnilink/local/PhonePipe.java tests/PhoneTest.java

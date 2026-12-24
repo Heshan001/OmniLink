@@ -31,13 +31,19 @@ final class Dashboard extends WebView {
         addJavascriptInterface(new Actions(),"HomeActions");
         loadUrl("file:///android_asset/index.html");
     }
-    static synchronized void record(Context context,PhonePipe.FileInfo file,String direction){
+    static boolean gallery(Context context){
+        return context.getSharedPreferences(PREFS,0).getBoolean("gallery",false);
+    }
+    static void record(Context context,PhonePipe.FileInfo file,String direction){
+        record(context,file,direction,null);
+    }
+    static synchronized void record(Context context,PhonePipe.FileInfo file,String direction,String location){
         SharedPreferences p=context.getSharedPreferences(PREFS,0);
         if(!p.getBoolean("remember",true))return;
         try{
             JSONArray entries=new JSONArray(p.getString("history","[]"));
             JSONArray next=new JSONArray().put(new JSONObject().put("name",file.name).put("bytes",file.bytes)
-                .put("direction",direction).put("time",System.currentTimeMillis()));
+                .put("location",location).put("direction",direction).put("time",System.currentTimeMillis()));
             for(int i=0;i<Math.min(entries.length(),19);i++)next.put(entries.get(i));
             p.edit().putString("history",next.toString()).apply();
         }catch(JSONException ignored){}
@@ -62,7 +68,7 @@ final class Dashboard extends WebView {
             JSONObject data=new JSONObject().put("version",MobileUpdate.version(owner)).put("ios",false).put("name",Nearby.alias(owner)).put("os","Android "+Build.VERSION.RELEASE)
                 .put("peers",owner.nearbyList()).put("wifi",!ip.isEmpty()).put("ip",ip).put("total",disk.getTotalBytes()).put("free",disk.getAvailableBytes())
                 .put("battery",owner.getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
-                .put("remember",prefs.getBoolean("remember",true)).put("dark",prefs.getBoolean("dark",false))
+                .put("gallery",gallery(owner)).put("remember",prefs.getBoolean("remember",true)).put("dark",prefs.getBoolean("dark",false))
                 .put("history",new JSONArray(prefs.getString("history","[]")));
             evaluateJavascript("window.overview?.("+data.toString()+")",null);
         }catch(JSONException ignored){}
@@ -74,6 +80,7 @@ final class Dashboard extends WebView {
                 if(!command.equals("refresh"))performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 switch(command){
                     case "theme":owner.appearance(!prefs.getBoolean("dark",false));break;
+                    case "gallery":prefs.edit().putBoolean("gallery",!gallery(owner)).apply();break;
                     case "remember":prefs.edit().putBoolean("remember",!prefs.getBoolean("remember",true)).apply();break;
                     case "confirm":prefs.edit().remove("history").apply();break;
                     case "refresh":break;

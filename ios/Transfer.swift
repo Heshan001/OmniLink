@@ -57,9 +57,10 @@ private final class Pinned: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
             defer {job.session.invalidateAndCancel();system=nil;running=nil}
             do {
                 guard count>0 else {throw Problem("Choose a file first.")}
+                var message = download == nil ? "Sent to PC" : "Saved in Files → On My iPhone → OmniLink"
                 for i in 0..<count {
                     try Task.checkCancellation()
-                    try await job.run(download==nil ? urls[i] : nil,to,download){ name,done,total,rate,lanes,phase in
+                    let received = try await job.run(download==nil ? urls[i] : nil,to,download){ name,done,total,rate,lanes,phase in
                         let fraction=Double(done)/Double(max(1,total))
                         self.report?(["event":"progress","name":name,"bytes":done,"total":total,"rate":rate,"lanes":lanes,
                                       "phase":background ? phase : phase+" • Keep app open"])
@@ -73,10 +74,13 @@ private final class Pinned: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
                             }
                         }
                     }
+                    if let received, let status = await ReceivedMedia.save(received) {
+                        message += " · " + status
+                    }
                 }
                 system?.progress.completedUnitCount=10000
                 system?.setTaskCompleted(success:true)
-                report?(["event":"done","message":download==nil ? "Sent to PC" : "Saved in Files → On My iPhone → OmniLink"])
+                report?(["event":"done","message":message])
             }catch{
                 system?.setTaskCompleted(success:false)
                 report?(["event":"error","message":Task.isCancelled ? "Stopped. Select the same file to resume Turbo." : error.localizedDescription])
@@ -128,7 +132,7 @@ private final class QuickSend: @unchecked Sendable {
         return bytes
     }
     func run(_ source:URL?,_ to:[String],_ download:String?,
-             _ progress:@escaping @MainActor (String,Int,Int,Double,Int,String)->Void) async throws {
+             _ progress:@escaping @MainActor (String,Int,Int,Double,Int,String)->Void) async throws -> URL? {
         let access=source?.startAccessingSecurityScopedResource() ?? false
         defer{if access{source?.stopAccessingSecurityScopedResource()}}
         let fm=FileManager.default
@@ -223,6 +227,7 @@ private final class QuickSend: @unchecked Sendable {
         if let url=source {
             guard try url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate==stamp else{throw Problem("File changed during transfer.")}
             _=try await json("finish",["id":id])
+            return nil
         }else{
             let dest=fm.urls(for:.documentDirectory,in:.userDomainMask)[0]
             try fm.createDirectory(at:dest,withIntermediateDirectories:true)
@@ -232,6 +237,7 @@ private final class QuickSend: @unchecked Sendable {
             if fm.fileExists(atPath:path.path){path=dest.appendingPathComponent(String(UUID().uuidString.prefix(6))+"-"+safe)}
             try fm.moveItem(at:out,to:path);try? fm.removeItem(at:log)
             _=try? await json("received",["id":id])
+            return path
         }
     }
 }

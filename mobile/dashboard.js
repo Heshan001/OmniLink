@@ -19,6 +19,18 @@ const quick=(a,name,i,color)=>button(a,tile(i,color)+name,null,'glass quick');
 const pair=()=>button('pair','Connect to PC','plus','btn primary');
 const actions=()=>`<div class="flex">${button('send','Send files','send','btn primary')}${button('waiting','Receive','down')}</div>`;
 const path=()=>state.ios?'Files → On My iPhone → OmniLink':'Downloads → OmniLink';
+const destination=()=>!state.gallery||state.galleryBlocked?path():state.ios?
+  path()+'. Supported photos and videos also go to Photos':
+  'Pictures → OmniLink for photos, Movies → OmniLink for videos and Downloads → OmniLink for other files';
+function gallerySetting(){
+  const label=state.ios?'Save to Photos':'Save to Gallery';
+  const hint=state.galleryBlocked?'Photos access is off. Allow it in iPhone Settings → Apps → OmniLink → Photos.':
+    state.ios?'Add new photos and videos you accept. Keep originals in Files.':
+    'Save incoming photos and videos to Pictures and Movies during nearby and QR transfers.';
+  return `<button class="row gallery" data-a="gallery" role="switch" aria-checked="${!!state.gallery}" aria-labelledby="galleryTitle" aria-describedby="galleryHint">
+    ${tile('down','teal')}<div><strong id="galleryTitle">${label}</strong><small id="galleryHint">${hint}</small></div>
+    <span class="track" aria-hidden="true"></span></button>`;
+}
 const device=()=>row('phone',esc(state.name),'This phone · '+esc(state.os),'info','teal');
 const pc=()=>row('display','Windows PC','Connect to PC','pair');
 function historyList(short){
@@ -28,7 +40,7 @@ function historyList(short){
     const sent=x.direction==='Sent';
     const date=new Date(x.time).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
     const open=expanded===x.i;
-    return `<button data-a="file:${x.i}" class="row" aria-expanded="${open}">${tile(sent?'send':'down',sent?'':'teal')}<div><strong${open?' style="white-space:normal"':''}>${esc(x.name)}</strong><small>${x.direction} · ${size(x.bytes)} · ${date}</small>${open?'<small>'+(sent?'Saved on the receiving device':path())+'</small>':''}</div>${icon(open?'close':'right',16)}</button>`;
+    return `<button data-a="file:${x.i}" class="row" aria-expanded="${open}">${tile(sent?'send':'down',sent?'':'teal')}<div><strong${open?' style="white-space:normal"':''}>${esc(x.name)}</strong><small>${x.direction} · ${size(x.bytes)} · ${date}</small>${open?'<small>'+(sent?'Saved on the receiving device':esc(x.location||path()))+'</small>':''}</div>${icon(open?'close':'right',16)}</button>`;
   }).join('');
 }
 function nearbyPanel(){
@@ -59,12 +71,12 @@ function activity(){
 function content(){
   switch(page){
   case 'home':return homePanel();
-  case 'waiting':return `<section class="glass panel"><h2>${esc(state.name)}</h2><p>Keep OmniLink open. On the sending device, choose this name under Send nearby. Check the sender and file before you approve the request.</p><p>Files go to ${path()}.</p>${button('home','Back to Overview','home','btn primary')}</section>
+  case 'waiting':return `<section class="glass panel"><h2>${esc(state.name)}</h2><p>Keep OmniLink open. On the sending device, choose this name under Send nearby. Check the sender and file before you approve the request.</p><p>Files go to ${destination()}.</p>${button('home','Back to Overview','home','btn primary')}</section>
     <section class="glass panel"><h2>Have a phone QR code?</h2><p>Use this only if the sender chose Phone QR.</p>${button('receive','Scan phone QR','qr')}</section>`;
   case 'transfer':return `<section class="glass panel"><h2>QuickSend</h2><p>Choose one or more files, then select nearby phones and PCs. No pairing needed.</p>${actions()}</section>
     <div class="segment">${['All','Sent','Received'].map(f=>button('filter:'+f,f,null,filter===f?'selected':'')).join('')}</div>
     <section class="glass files">${title('Transfer history')}${historyList(false)}</section>
-    <section class="glass panel"><h3>Where files are saved</h3><p>${path()}</p>${button('guide','Sharing guide','grid')}</section>`;
+    <section class="glass panel"><h3>Where files are saved</h3><p>${destination()}.</p>${button('guide','Sharing guide','grid')}</section>`;
   case 'devices':return `<section class="glass">${title('This device')}${device()}</section>
     ${nearbyPanel()}
     <section class="glass panel"><h2>Windows PC</h2><p>Pair for remote control and access to the PC workspace.</p>${pair()}</section>`;
@@ -77,13 +89,14 @@ function content(){
   case 'info':return `<section class="glass info">${title(esc(state.name))}<div class="line">System <b>${esc(state.os)}</b></div><div class="line">Wi-Fi <b>${esc(state.ip||(state.wifi?'Connected':'Disconnected'))}</b></div></section>${activity()}`;
   case 'settings':return `<section class="glass">${title('Preferences')}
     ${row(state.dark?'sun':'moon','Appearance',state.dark?'Dark · Switch to light':'Light · Switch to dark','theme','violet')}
+    ${gallerySetting()}
     ${row('file','Remember transfers',state.remember?'On · Last 20 files on this phone':'Off · Tap to enable','remember')}
     ${row('folder','Clear history','Keeps your saved files','clear','orange')}
     ${clearing?'<div class="flex">'+button('cancel','Cancel')+button('confirm','Clear history',null,'btn primary')+'</div>':''}</section>
     <section class="glass">${row('phone','My phone','System and storage','info','teal')}${row('grid','How to share','Phones and Windows','guide')}</section>
     <section class="glass">${row('refresh','Check for updates','OmniLink Mobile · v'+esc(state.version),'updates')}</section>`;
   case 'guide':return `<section class="glass"><details open><summary>Send to nearby devices</summary><p>Open OmniLink on the same private Wi-Fi. Tap Send files, choose files or media, then select one or more devices. Each file is approved separately. Check the names before you send. Keep the apps open. For QR transfers, scan one code per file.</p></details>
-    <details><summary>Receive a file</summary><p>Approve the incoming request. For a phone QR code, tap Receive → Scan phone QR. Check the name and size before saving. Find the file in ${path()}.</p></details>
+    <details><summary>Receive a file</summary><p>Approve the incoming request. For a phone QR code, tap Receive → Scan phone QR. Check the name and size before saving. Files go to ${destination()}.</p></details>
     <details><summary>Pair a Windows PC</summary><p>Open Pair device on Windows. On your phone choose Pair PC and scan the computer’s QR code. Check the matching digits before approving.</p></details>
     <details><summary>Connection trouble</summary><p>Use the same Wi-Fi, allow camera and local network access, and try a new code. Guest networks may isolate devices.</p></details></section>${actions()}`;
   }

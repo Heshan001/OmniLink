@@ -74,3 +74,9 @@ details p{margin-top:9px}
 @media(max-width:355px){.brand{font-size:18px;gap:5px}.brand img{width:27px}.hero{padding:15px}.btn{padding:0 12px}.grid{gap:5px}.glass:not(.quick){padding:14px}.art{top:20%}.hero h2{font-size:19px}}
 @media(min-width:520px){.art{width:47%;max-height:96%;top:3%;right:2%}.hero{padding:24px}.grid{gap:14px}.hero .flex{margin-top:26px}}
 .hero h2{font-size:clamp(17px,4.8vw,23px);overflow-wrap:anywhere;letter-spacing:-.5px}
+.gallery strong{white-space:normal}
+.gallery small{line-height:1.4}
+.track{flex:none;width:46px;height:28px;padding:3px;background:color-mix(in srgb,var(--sub) 42%,transparent);border-radius:20px}
+.track::after{content:"";display:block;background:white;width:22px;height:22px;border-radius:50%;box-shadow:0 1px 4px #10244342}
+.gallery[aria-checked=true] .track{background:#12845f}
+.gallery[aria-checked=true] .track::after{transform:translateX(18px)}

@@ -266,6 +266,9 @@ struct PhoneHome: View {
                     guard self.current===pipe else {return}
                     self.waiting=true;self.title="From "+(accepted?.1 ?? String(code.dropFirst("omnilink://send/".count).prefix(while:{$0 != "/"})))
                     self.detail=file.name+"\n"+ByteCountFormatter.string(fromByteCount:file.bytes,countStyle:.file)+"\nAccept to save in Files → On My iPhone → OmniLink."
+                    if ReceivedMedia.enabled && ReceivedMedia.kind(file.name) != nil {
+                        self.detail += "\nAlso add to Photos."
+                    }
                 }
                 guard gate.wait(timeout:.now()+110) == .success else {throw PipeError.expired}
                 let temporary=manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -279,7 +282,15 @@ struct PhoneHome: View {
                 let target=docs.appendingPathComponent(safeName)
                 let final=manager.fileExists(atPath:target.path) ? docs.appendingPathComponent(String(UUID().uuidString.prefix(6))+"-"+safeName) : target
                 try manager.moveItem(at:temporary,to:final)
-                DispatchQueue.main.async {PhoneLog.record(final.lastPathComponent,file.bytes,"Received");self.end(pipe,"File received","Files → On My iPhone → OmniLink\n"+final.lastPathComponent,final)}
+                DispatchQueue.main.async {
+                    PhoneLog.record(final.lastPathComponent,file.bytes,"Received")
+                    self.end(pipe,"File received","Files → On My iPhone → OmniLink\n"+final.lastPathComponent,final)
+                    Task { @MainActor in
+                        if let status = await ReceivedMedia.save(final), self.current === pipe {
+                            self.detail += "\n" + status
+                        }
+                    }
+                }
                 try? pipe.saved()
             }catch {self.failure(pipe,error)}
         }
@@ -316,6 +327,7 @@ private struct OverviewScreen:UIViewRepresentable {
                 "battery":Int((device.batteryLevel*100).rounded()),"ip":ip,"wifi":!ip.isEmpty,
                 "total":(disk?[.systemSize] as? NSNumber)?.int64Value ?? 0,
                 "free":(disk?[.systemFreeSize] as? NSNumber)?.int64Value ?? 0,
+                "gallery":ReceivedMedia.enabled,"galleryBlocked":ReceivedMedia.blocked,
                 "remember":PhoneLog.remember,"dark":PhoneLog.prefs.bool(forKey:"direct.dark"),
                 "peers":peers,"history":PhoneLog.history
             ]
@@ -326,6 +338,12 @@ private struct OverviewScreen:UIViewRepresentable {
             let prefs=PhoneLog.prefs
             switch task {
             case "theme":prefs.set(!prefs.bool(forKey:"direct.dark"),forKey:"direct.dark")
+            case "gallery":
+                Task { @MainActor in
+                    await ReceivedMedia.toggle()
+                    self.refresh()
+                }
+                return
             case "remember":prefs.set(!PhoneLog.remember,forKey:"direct.remember")
             case "confirm":prefs.removeObject(forKey:"direct.history")
             case "refresh":break
