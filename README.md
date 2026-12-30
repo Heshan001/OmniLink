@@ -2,7 +2,7 @@
 
 [Website and downloads](https://omnilink-beryl.vercel.app/#downloads) · [Feature guide](https://omnilink-beryl.vercel.app/docs/)
 
-Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Mobile 0.7.7 opens directly on Overview with tabs for Transfers, Devices, Remote and Settings. Pairing a Windows host is optional and adds the PC dashboard.
+Open-source, local-network companion for Windows, iOS 26 and Android. This is an early development build. There is no cloud service, analytics endpoint, account or subscription. Mobile 0.7.8 opens directly on Overview with tabs for Transfers, Devices, Remote and Settings. Pairing a Windows host is optional and adds the PC dashboard.
 
 ## Save received media
 
@@ -12,9 +12,9 @@ On Android, **Save to Gallery** directs new nearby and QR photos to Pictures →
 
 ## Downloads and setup
 
-Windows users can download [Setup for Windows x64](https://github.com/Heshan001/OmniLink/releases/download/v0.7.7/OmniLink-Setup-x64.exe) or the portable ZIP. Setup installs for the current user, adds a Start menu shortcut and offers a desktop shortcut. Quit existing hosts before running the installer. The installer is unsigned.
+Windows users can download [Setup for Windows x64](https://github.com/Heshan001/OmniLink/releases/download/v0.7.8/OmniLink-Setup-x64.exe) or the portable ZIP. Setup installs for the current user, adds a Start menu shortcut and offers a desktop shortcut. Quit existing hosts before running the installer. The installer is unsigned.
 
-Mobile downloads are the [Android 0.7.7 APK](https://github.com/Heshan001/OmniLink/releases/download/v0.7.7/OmniLink-Android-0.7.7.apk) and [iOS 0.7.7 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/v0.7.7/OmniLink-iOS-0.7.7-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
+Mobile downloads are the [Android 0.7.8 APK](https://github.com/Heshan001/OmniLink/releases/download/v0.7.8/OmniLink-Android-0.7.8.apk) and [iOS 0.7.8 unsigned IPA](https://github.com/Heshan001/OmniLink/releases/download/v0.7.8/OmniLink-iOS-0.7.8-unsigned.ipa). The IPA requires a valid signing identity and provisioning profile.
 
 The static website and product guide live in `site/`. Serve that directory as the web root without a build command. The website links to versioned GitHub release assets. When replacing downloads, check the file names, sizes, requirements and displayed SHA-256 values.
 
@@ -44,9 +44,13 @@ The updater trusts the public **Heshan001/OmniLink** GitHub Releases feed over H
 
 Maintainers should publish a stable GitHub release tagged `vX.Y.Z` matching package.json with the exact `OmniLink-Windows-x64.zip` asset from a tested Windows build. GitHub Actions artifacts, drafts and prereleases do not trigger updates. Check the published asset digest before announcing a release.
 
+## Remote keyboard
+
+Update Windows and reconnect your phone. Choose **Remote → Keyboard** and switch between **OmniLink** and **Phone keyboard**. Focus a text field on the PC, then tap the phone input to type with the system keyboard. The selection is remembered in the current web view. Input goes to the active PC window as the phone commits each character or composition. Use **Type or paste** to review a line before sending it. Some apps reject simulated input.
+
 ## Desk Link for Windows
 
-Use 0.7.7 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Direct transfers between phones are available from mobile 0.4 onwards. No phone is required. Desk Link shares input between independent desktops.
+Use 0.7.8 on both PCs on a trusted private network. Update 0.6.0 from Settings. For older versions quit the previous tray host and extract the entire new ZIP. Direct transfers between phones are available from mobile 0.4 onwards. No phone is required. Desk Link shares input between independent desktops.
 
 1. On the receiving PC, open **Desk Link → Second PC → Allow connection**. The invitation lasts two minutes.
 2. On the PC with your keyboard and mouse, select **Desk Link → Main PC**. Choose where the second PC sits and choose the keyboard shortcut. If just one waiting PC is found, its address fills in automatically. Check it against the other screen or enter the address manually. Press **Connect**.
@@ -68,7 +72,8 @@ Click **−** on the bar or select **Desk Link → Hide bar** on each PC. Sharin
 
 Choose sharing options on **both** PCs before pressing **Codes match**. Only options enabled on both sides work. Reconnect to change them.
 
-- **Copy dropped files to Desktop** is checked by default. Drag one or more regular files from Explorer across the blue edge. Keep holding the left button and move the indicator on the other PC. Release when it says **Release to Desktop** over the desktop or Desk Link bar. Dropping elsewhere cancels. The files appear in the receiving Windows Desktop folder. Windows chooses the icon positions. Originals stay in place and conflicting names receive numbered suffixes. Folders and virtual attachments are unsupported.
+- **Copy dropped files to Desktop** is checked by default. Drag one or more regular files from Explorer across the blue edge. Keep holding the left button and steer the green preview. At **Release to Desktop**, release the button to save on the other Desktop even if a window covers it. Press Esc before release to cancel an Explorer drag. You can also drop onto the source Desk Link bar. The files appear in the receiving Windows Desktop folder. Windows chooses the icon positions. A regular drop keeps the originals and adds numbered suffixes on name conflicts. Folders and virtual attachments are unsupported.
+- To move regular local files, hold **Shift** when dropping. After the other PC reports saving the whole batch, verify the copies and confirm on the source PC to send the originals to the Recycle Bin. Choose No to keep them. If the drive cannot recycle, cancel any Windows warning about permanent deletion. Changed files, network shares and reparse points are excluded from move requests. For a drag from the second PC, direct keyboard input there first.
 - The transfer runs over the approved Desk Link session, checks available space and verifies each file before publishing it. Keep both hosts connected until **Saved**. Interrupted files need a fresh drag. Previously completed files remain. A redirected Desktop may sync to a cloud provider through your Windows settings.
 - **Share newly copied text** starts off. If enabled, copy plain text (up to 1 MiB of UTF-8) with **Ctrl + C**, then use **Ctrl + V** on the other PC. This replaces clipboard contents in both directions. Existing text is not sent when connecting. Avoid copying passwords or codes during sharing. Disconnecting stops sync but leaves the last copy on the clipboard.
 
