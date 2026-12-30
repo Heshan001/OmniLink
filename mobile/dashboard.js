@@ -83,7 +83,7 @@ function content(){
   case 'remote':return `<section class="glass panel"><h2>Remote control</h2><p>Pair your phone with OmniLink on Windows to control your PC over Wi-Fi.</p>
     ${button('control','Connect to PC','remote','btn primary')}</section><section class="glass">${title('PC controls')}
     ${row('mouse','Touchpad','Move, click and scroll','control')}
-    ${row('keyboard','Keyboard','Type on your computer','control','violet')}
+    ${row('keyboard','Keyboard','OmniLink or your phone keyboard','control','violet')}
     ${row('play','Media controls','Playback and volume','control','teal')}
     ${row('lock','Lock PC','Lock your Windows session','control','orange')}</section>`;
   case 'info':return `<section class="glass info">${title(esc(state.name))}<div class="line">System <b>${esc(state.os)}</b></div><div class="line">Wi-Fi <b>${esc(state.ip||(state.wifi?'Connected':'Disconnected'))}</b></div></section>${activity()}`;
@@ -97,7 +97,7 @@ function content(){
     <section class="glass">${row('refresh','Check for updates','OmniLink Mobile · v'+esc(state.version),'updates')}</section>`;
   case 'guide':return `<section class="glass"><details open><summary>Send to nearby devices</summary><p>Open OmniLink on the same private Wi-Fi. Tap Send files, choose files or media, then select one or more devices. Each file is approved separately. Check the names before you send. Keep the apps open. For QR transfers, scan one code per file.</p></details>
     <details><summary>Receive a file</summary><p>Approve the incoming request. For a phone QR code, tap Receive → Scan phone QR. Check the name and size before saving. Files go to ${destination()}.</p></details>
-    <details><summary>Pair a Windows PC</summary><p>Open Pair device on Windows. On your phone choose Pair PC and scan the computer’s QR code. Check the matching digits before approving.</p></details>
+    <details><summary>Pair a Windows PC</summary><p>Open Pair device on Windows. On your phone choose Pair PC and scan the computer’s QR code. Check the matching digits before approving. In Remote → Keyboard, choose OmniLink or Phone keyboard. Update the Windows host to 0.7.8 or newer to see both options.</p></details>
     <details><summary>Connection trouble</summary><p>Use the same Wi-Fi, allow camera and local network access, and try a new code. Guest networks may isolate devices.</p></details></section>${actions()}`;
   }
 }

@@ -262,13 +262,45 @@ function render(){
  }
  last=JSON.stringify([page==='transfer'?state.partial:null,state.files,state.devices,state.layouts,state.rules]);
 }
-let showTyping=false,queue=Promise.resolve();
+let showTyping=false,phoneKeys=localStorage.remoteKeyboard==='phone',queue=Promise.resolve();
+// Only forward committed text from this focused field. IMEs can rewrite the
+// current syllable several times before compositionend (e.g. Sinhala).
+function bindPhoneKeys(field){
+ let composing=false;
+ const active=()=>field.isConnected&&document.activeElement===field&&!document.hidden&&!modal.open;
+ function commit(){
+  if(composing||!active())return;
+  const text=field.value;field.value='';
+  if(!text)return;
+  if(text.length>1024||/[\u0000-\u001f\u007f]/.test(text)){
+   notice('Use one line of up to 1024 characters.');return;
+  }
+  sendKey({cmd:'text',text});
+ }
+ field.oncompositionstart=()=>{composing=true};
+ field.oncompositionend=()=>{composing=false;setTimeout(commit,0)};
+ field.oninput=e=>{if(!e.isComposing)commit()};
+ field.onblur=()=>{composing=false;field.value=''};
+ function special(e,key){
+  if(!active()||composing||e.isComposing||!key||e.defaultPrevented)return;
+  e.preventDefault();
+  commit();sendKey({cmd:'key',key});
+ }
+ field.onkeydown=e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey||e.keyCode===229)return;
+  special(e,({Backspace:'backspace',Enter:'enter',ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'})[e.key]);
+ };
+ field.onbeforeinput=e=>special(e,({deleteContentBackward:'backspace',insertParagraph:'enter',insertLineBreak:'enter'})[e.inputType]);
+ field.onfocus=()=>field.scrollIntoView({block:'nearest'});
+ field.parentElement.onpointerdown=e=>{if(e.target.closest('button'))e.preventDefault()};
+}
 function sendKey(data){
  queue=queue.then(()=>api('action',data)).catch(error);
  return queue;
 }
 function keyboard(){
  const board=$('#board');
+ if($('#phoneKeys')){bindPhoneKeys($('#phoneKeys'));return}
  let symbols=false,shift=0,repeat,delay;
  function paint(){
   const k=(value,label=value,cls='',alt='')=>`<button type="button" class="cap ${cls}" data-char="${t(value)}" aria-label="${t(alt||label)}">${t(label)}</button>`;
@@ -312,7 +344,11 @@ function remote(){
  <div id="pad">${I('mouse',30)}<span>Slide to move · Tap to click</span></div>
  <div class="flex">${btn('click:left','Left click')+btn('click:right','Right click')}</div></div>
  <div ${showTyping?'':'hidden'}><div class="row"><small id="targetApp">Typing in ${t(state.win.app||name('pc'))}</small>${btn('compose','Type or paste','','text')}</div>
- <div id="board"></div></div>
+ <div class="tabs keymode" role="group" aria-label="Keyboard source">${btn('board:omni','OmniLink','keyboard',phoneKeys?'':'picked','aria-pressed="'+!phoneKeys+'"')+
+ btn('board:phone','Phone keyboard','phone',phoneKeys?'picked':'','aria-pressed="'+phoneKeys+'"')}</div>
+ ${phoneKeys?`<div class="livekeys"><p>Focus a text field on your PC. Tap below to type directly into it.</p>
+ <input id="phoneKeys" type="text" aria-label="Type directly on PC" placeholder="Tap to type on PC" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="enter">
+ <div class="keyrow">${key('tab','Tab')+key('backspace','⌫ Delete')+key('enter','Enter')}</div></div>`:'<div id="board"></div>'}</div>
  <div class="keyrow">${[['previous','Prev'],['play','Play / pause'],['next','Next'],['volDown','Vol −'],['mute','Mute'],['volUp','Vol +']].map(x=>key(...x)).join('')}</div></section>
  <section class="glass panel">${h('Dynamic controls')}<div id="keys">${keys()}</div></section>`;
 }
@@ -631,7 +667,12 @@ async function act(code){
  if(a==='dropPartial'){await api('turbo/discard',{id:x});modal.close();await refresh(true);return}
  if(a==='send'||a==='protect')return chooseFiles(a==='protect',x?'paired-'+x:'');
  if(['upload','encrypt'].includes(a))return sendFiles(a==='encrypt');
- if(a==='typing'||a==='padmode'){showTyping=a==='typing';render();return}
+ if(a==='typing'||a==='padmode'||a==='board'){
+  if(a==='board'){phoneKeys=x==='phone';localStorage.remoteKeyboard=phoneKeys?'phone':'omni'}
+  showTyping=a!=='padmode';render();
+  if(showTyping&&phoneKeys)$('#phoneKeys').focus();
+  return;
+ }
  if(a==='compose')return sheet('Type on PC',`<p>Focus a text field on your PC first. Use your phone keyboard for Sinhala or other languages.</p><input id="compose" maxlength="1024" placeholder="Type or paste a line" autocomplete="off">${btn('sendText','Send text','send','primary wide')}`);
  if(a==='sendText'){
   const text=$('#compose').value;if(!text)throw Error('Type a message first.');

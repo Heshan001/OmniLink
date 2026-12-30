@@ -183,3 +183,10 @@ aside,.desktophead{display:none}.mobilebrand{display:block!important}header{marg
 #incoming .decision{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:24px}
 #receiving{position:fixed;right:22px;bottom:22px;background:var(--bg);padding:18px;border-radius:18px;border:1px solid var(--edge);box-shadow:var(--shadow);z-index:9;width:min(330px,90vw);overflow-wrap:anywhere}
 #receiving progress{display:block;margin-bottom:6px}
+.controller .keymode{margin:10px 0 14px}
+.keymode button{font-size:13px;gap:6px;min-width:0}
+.livekeys{padding:14px;border-radius:19px;background:var(--low)}
+.livekeys p{font-size:13px;margin:0 0 5px;line-height:1.45}
+.livekeys input:focus{outline:2px solid var(--accent)}
+.livekeys .keyrow button{background:var(--tone);font-size:14px}
+@media(max-width:360px){.keymode button{font-size:12px}.livekeys{padding:11px}.livekeys .keyrow button{font-size:12px}}
