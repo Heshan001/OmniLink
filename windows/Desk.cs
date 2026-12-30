@@ -24,6 +24,47 @@ partial class Desk : Form, IMessageFilter {
         [FieldOffset(0)]public Keyboard key;
     }
     [StructLayout(LayoutKind.Sequential)] struct Input {public uint type;public Payload data;}
+    // Use relative mouse counts only while this session owns the remote cursor.
+    // The clipped WinForms surface still handles clicks, wheel and absolute devices.
+    [StructLayout(LayoutKind.Sequential)] struct RawDevice {
+        public ushort page,usage;public uint flags;public IntPtr target;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct RawHeader {
+        public uint type,size;public IntPtr device,param;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct RawPacket {
+        public RawHeader header;public ushort flags,padding;
+        public uint buttons,rawButtons;public int dx,dy;public uint extra;
+    }
+    [DllImport("user32.dll")] static extern bool RegisterRawInputDevices(RawDevice[] list,uint count,uint size);
+    [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr handle,uint command,out RawPacket data,ref uint size,uint header);
+    [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action,uint value,out int speed,uint flags);
+    bool rawRegistered,relative;
+    double speedFactor=1,restX,restY;
+    void RawMode(bool on){
+        relative=false;restX=restY=0;
+        if(!on&&!rawRegistered)return;
+        var device=new RawDevice{page=1,usage=2,flags=on?0x100u:1u,target=on?Handle:IntPtr.Zero};
+        rawRegistered=RegisterRawInputDevices(new[]{device},1,(uint)Marshal.SizeOf(typeof(RawDevice)))&&on;
+        int speed;
+        speedFactor=on&&SystemParametersInfo(0x70,0,out speed,0)?Math.Max(.1,Math.Min(2,speed/10.0)):1;
+    }
+    static int Pixels(int delta,double factor,ref double rest){
+        double exact=delta*factor+rest;
+        int whole=(int)Math.Truncate(exact);
+        rest=exact-whole;
+        return whole;
+    }
+    void RawMove(IntPtr handle){
+        RawPacket packet;
+        uint size=(uint)Marshal.SizeOf(typeof(RawPacket));
+        if(GetRawInputData(handle,0x10000003,out packet,ref size,(uint)Marshal.SizeOf(typeof(RawHeader)))!=size||
+            packet.header.type!=0)return;
+        if((packet.flags&1)!=0){relative=false;return;}
+        if(packet.dx==0&&packet.dy==0)return;
+        relative=true;
+        MoveBy(Pixels(packet.dx,speedFactor,ref restX),Pixels(packet.dy,speedFactor,ref restY));
+    }
     readonly HashSet<int> heldKeys=new HashSet<int>(),heldButtons=new HashSet<int>();
     readonly Timer timer=new Timer{Interval=12};
     readonly Stopwatch clock=Stopwatch.StartNew();
@@ -133,12 +174,31 @@ partial class Desk : Form, IMessageFilter {
     void SessionChanged(object sender,SessionSwitchEventArgs e){
         if(e.Reason==SessionSwitchReason.SessionLock||e.Reason==SessionSwitchReason.RemoteDisconnect)Close();
     }
+    // Keep the latest consecutive position when the UI thread is behind.
+    // Buttons, keyboard and drag boundaries are ordering barriers.
+    sealed class Motion {public string line;}
+    readonly object gate=new object();
+    Motion pending;
+    void Dispatch(string command){
+        bool point=command.StartsWith("p ",StringComparison.Ordinal);
+        lock(gate){
+            if(point&&pending!=null){pending.line=command;return;}
+            pending=null;
+            if(!point){BeginInvoke(new Action<string>(MessageFromHost),command);return;}
+            var item=pending=new Motion{line=command};
+            BeginInvoke(new Action(()=>{
+                string value;
+                lock(gate){if(pending==item)pending=null;value=item.line;}
+                MessageFromHost(value);
+            }));
+        }
+    }
     void Read(){
         try{
             for(;;){
                 var command=Console.ReadLine();
                 if(command==null)break;
-                BeginInvoke(new Action<string>(MessageFromHost),command);
+                Dispatch(command);
             }
         }catch{}
         try{BeginInvoke(new Action(Close));}catch{}
@@ -147,6 +207,7 @@ partial class Desk : Form, IMessageFilter {
         try{Console.WriteLine(value);Console.Out.Flush();}catch{Close();}
     }
     static int Clamp(int v,int max){return Math.Min(max,Math.Max(0,v));}
+    static int Absolute(int pixel,int size){return (int)(((long)pixel*65536+32768)/size);}
     static int Scale(int v,int src,int dest){return Clamp((int)Math.Round(v*(dest-1.0)/(src-1)),dest-1);}
     // Orientation is always from the main computer's point of view.
     static Point Entry(string side,Point p,Rectangle from,int w,int h){
@@ -175,42 +236,51 @@ partial class Desk : Form, IMessageFilter {
             return;
         }
         var p=Cursor.Position;
-        if(!AtEdge(p)||MouseButtons!=MouseButtons.None||now-changed<300){
+        if(!AtEdge(p)||MouseButtons!=MouseButtons.None||now-changed<90){
             armed=!AtEdge(p);edgeSince=-1;
         }else if(armed){
             if(edgeSince<0)edgeSince=now;
-            if(now-edgeSince>=85){
-                var entry=Entry(side,p,bounds,width,height);
-                x=entry.X;y=entry.Y;mouse=true;armed=false;edgeSince=-1;
-                RefreshBar();
-                anchor=PointToScreen(new Point(ClientSize.Width/2,ClientSize.Height/2));
-                var clip=RectangleToScreen(ClientRectangle);clip.Inflate(-3,-3);
-                Cursor.Clip=clip;Cursor.Position=anchor;Cursor.Hide();hidden=true;
-                Emit("p "+x+" "+y);
-                if(follow&&!keyboard)SwitchKeys(true);
-                Status();
-            }
+            if(now-edgeSince>=30)EnterRemote(Entry(side,p,bounds,width,height));
         }
     }
+    void EnterRemote(Point entry){
+        if(closing||!linked||!main||mouse)return;
+        x=entry.X;y=entry.Y;mouse=true;armed=false;edgeSince=-1;
+        RefreshBar();
+        anchor=PointToScreen(new Point(ClientSize.Width/2,ClientSize.Height/2));
+        var clip=RectangleToScreen(ClientRectangle);clip.Inflate(-3,-3);
+        Cursor.Clip=clip;Cursor.Position=anchor;Cursor.Hide();hidden=true;
+        RawMode(true);
+        Emit("p "+x+" "+y);
+        if(follow&&!keyboard)SwitchKeys(true);
+        else Status();
+    }
     void MoveRemote(){
+        if(relative)return;
         Point p=Cursor.Position;
         if(p==anchor)return;
+        Cursor.Position=anchor;
+        MoveBy(p.X-anchor.X,p.Y-anchor.Y);
+    }
+    void MoveBy(int dx,int dy){
+        if(dx==0&&dy==0)return;
         if(previewing){
-            Cursor.Position=anchor;
-            Preview(new Point(target.X+p.X-anchor.X,target.Y+p.Y-anchor.Y));return;
+            Preview(new Point(target.X+dx,target.Y+dy));return;
         }
-        int a=x+p.X-anchor.X,b=y+p.Y-anchor.Y;
+        int a=x+dx,b=y+dy;
         if(Back(side,a,b,width,height)&&MouseButtons==MouseButtons.None){
             ReleaseMouse();
             if(follow&&keyboard)SwitchKeys(false);
             Status();return;
         }
-        x=Clamp(a,width-1);y=Clamp(b,height-1);
-        Cursor.Position=anchor;Emit("p "+x+" "+y);
+        a=Clamp(a,width-1);b=Clamp(b,height-1);
+        if(a==x&&b==y)return;
+        x=a;y=b;
+        Emit("p "+x+" "+y);
     }
     void ReleaseMouse(){
         if(!main||!mouse)return;
-        mouse=false;changed=clock.ElapsedMilliseconds;
+        RawMode(false);mouse=false;changed=clock.ElapsedMilliseconds;
         Cursor.Clip=Rectangle.Empty;
         if(hidden){Cursor.Show();hidden=false;}
         RefreshBar();
@@ -244,6 +314,7 @@ partial class Desk : Form, IMessageFilter {
         RefreshBar();Emit("status "+(mouse?"1":"0")+" "+(keyboard?"1":"0"));
     }
     protected override void WndProc(ref Message m){
+        if(m.Msg==0xFF&&rawRegistered&&main&&linked&&mouse&&!closing)RawMove(m.LParam);
         if(m.Msg==0x31D&&clipEnabled&&!closing)ClipboardChanged();
         if(m.Msg==0x312){
             if(m.WParam.ToInt32()==1)Close();
@@ -288,7 +359,10 @@ partial class Desk : Form, IMessageFilter {
         if(!down&&!heldButtons.Remove(button))return;
         Input e=new Input();
         e.data.mouse.flags=(uint)((down?2:4)<<((button-1)*2));
-        if(Send(e)&&down)heldButtons.Add(button);
+        if(Send(e)&&down){
+            heldButtons.Add(button);
+            if(button==1)ArmZone();
+        }
     }
     void Release(string kind){
         if(kind!="mouse")foreach(int code in heldKeys.ToArray())Key(code,false);
@@ -312,8 +386,17 @@ partial class Desk : Form, IMessageFilter {
             case "reset":case "keys":case "mouse":Release(line);break;
             case "p":
                 if(dragging)break;
-                SetCursorPos(bounds.Left+Clamp(int.Parse(fields[1]),bounds.Width-1),
-                  bounds.Top+Clamp(int.Parse(fields[2]),bounds.Height-1));break;
+                int px=Clamp(int.Parse(fields[1]),bounds.Width-1),py=Clamp(int.Parse(fields[2]),bounds.Height-1);
+                // Send a real absolute move while the button is held so that
+                // Explorer receives drag motion in the same input stream.
+                if(heldButtons.Contains(1)){
+                    Input move=new Input();
+                    move.data.mouse.flags=0xC001; // MOVE | ABSOLUTE | VIRTUALDESK
+                    move.data.mouse.x=Absolute(px,bounds.Width);
+                    move.data.mouse.y=Absolute(py,bounds.Height);
+                    if(Send(move))break;
+                }
+                SetCursorPos(bounds.Left+px,bounds.Top+py);break;
             case "k":
                 int vk=int.Parse(fields[1]);
                 if(vk<255&&keyboard)Key(vk+(fields[2]=="1"?256:0),fields[3]=="1");
@@ -355,6 +438,13 @@ partial class Desk : Form, IMessageFilter {
         if(BarButton(new Point(322,18),376)!=1||BarButton(new Point(358,18),376)!=2)return 10;
         if(BarButton(new Point(300,18),376)!=0||BarButton(new Point(358,46),376)!=0)return 11;
         if(BarOpacity(true,false)!=0||BarOpacity(false,true)!=1||(byte)(BarOpacity(true,true)*255)!=1)return 12;
+        double rest=0;
+        if(Pixels(1,.5,ref rest)!=0||Pixels(1,.5,ref rest)!=1||Pixels(-5,1,ref rest)!=-5)return 13;
+        if(Marshal.SizeOf(typeof(RawPacket))!=24+Marshal.SizeOf(typeof(RawHeader)))return 14;
+        foreach(var n in new[]{720,1080,1920,3840,7680})
+            for(int i=0;i<n;i++)if(Absolute(i,n)*n/65536!=i)return 15;
+        if(!Unchanged(Snapshot(new[]{Application.ExecutablePath}))||
+            Unchanged(null)||Snapshot(new[]{Application.StartupPath})!=null)return 16;
         return 0;
     }
     [STAThread] static int Main(string[] args){

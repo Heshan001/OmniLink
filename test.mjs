@@ -316,6 +316,19 @@ test('exactly 1 GB resumes verified blocks after host restart and re-pair',async
  t.diagnostic('Recovered '+completed+' bytes, sent '+(sent-completed)+' after restart.');
 });
 
+test('Desk Link keeps the last pointer sample before each click, drag and release',async()=>{
+ const {motionWriter}=await import('./windows/desk.mjs');
+ const sent=[],send=motionWriter(v=>sent.push(v));
+ for(let i=0;i<4000;i++)send('p '+i+' 1');
+ send('b 1 1');send('p 4 3');send('p 0 2');send('drag 15 14');send('drag 20 5');
+ send('land');send('b 1 0');send('p 9 9');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(sent,['p 3999 1','b 1 1','p 0 2','drag 20 5','land','b 1 0','p 9 9']);
+ send('p 23 12');send.discard();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(sent.at(-1),'p 9 9');
+});
+
 test('Desk Link maps all four edges between unequal screens without controlling input',
  {skip:!fs.existsSync('build/Desk.exe')},async()=>{
  const {execFileSync}=await import('node:child_process');

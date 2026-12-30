@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using System.IO;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -8,14 +9,61 @@ partial class Desk {
     [DllImport("user32.dll")] static extern bool AddClipboardFormatListener(IntPtr h);
     [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(IntPtr h);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
-    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
-    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window,uint flag);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder name,int size);
     const string Exclude="ExcludeClipboardContentFromMonitorProcessing";
     const int TextLimit=1024*1024;
     static string Encode(string value){return Convert.ToBase64String(Encoding.UTF8.GetBytes(value));}
     static string Decode(string value){return Encoding.UTF8.GetString(Convert.FromBase64String(value));}
-    bool clipEnabled,dragging,previewing;
+    bool clipEnabled,dragging,previewing,sending;
+    FileInfo[] moveRequest;
+    // Only local OLE drag data can populate this request. Never return Move to
+    // Explorer: the receiver has not saved anything at the time of DragDrop.
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    struct ShellOperation {
+        public IntPtr owner;public uint operation;public IntPtr from,to;public ushort flags;
+        [MarshalAs(UnmanagedType.Bool)]public bool aborted;
+        public IntPtr mappings,title;
+    }
+    [DllImport("shell32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern int SHFileOperationW(ref ShellOperation operation);
+    static FileInfo[] Snapshot(string[] paths){
+        try{
+            var files=Array.ConvertAll(paths,p=>new FileInfo(p));
+            foreach(var f in files){
+                if(!f.Exists||f.FullName.IndexOfAny(new[]{'*','?'})>=0||f.FullName.Length>=260||f.FullName.StartsWith(@"\\")||
+                    (f.Attributes&FileAttributes.ReparsePoint)!=0||
+                    new DriveInfo(f.FullName.Substring(0,3)).DriveType!=DriveType.Fixed)return null;
+                // FileInfo.Exists populated the cached metadata for later comparison.
+            }
+            return files;
+        }catch(IOException){return null;}catch(UnauthorizedAccessException){return null;}
+    }
+    static bool Unchanged(FileInfo[] files){
+        if(files==null||files.Length==0)return false;
+        var now=Snapshot(Array.ConvertAll(files,f=>f.FullName));
+        if(now==null)return false;
+        for(int i=0;i<files.Length;i++)
+            if(now[i].Length!=files[i].Length||now[i].LastWriteTimeUtc!=files[i].LastWriteTimeUtc||
+                now[i].CreationTimeUtc!=files[i].CreationTimeUtc)return false;
+        return true;
+    }
+    void FinishMove(FileInfo[] files){
+        if(closing||!linked||!Unchanged(files)){Notice("Originals kept");return;}
+        if(main&&(mouse||keyboard))Home();
+        var paths=Array.ConvertAll(files,f=>f.FullName);
+        var label=paths.Length==1?paths[0]:paths.Length+" files, including "+paths[0];
+        if(MessageBox.Show(this,"The other PC reported saving the files. Check its Desktop first.\n\n"+
+            label+"\n\nMove the originals on this PC to the Recycle Bin? Choose No to keep both copies.",
+            "OmniLink • Finish move",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes||
+            closing||!linked||!Unchanged(files)){Notice("Originals kept");return;}
+        // Use the Windows shell with its confirmation UI and a permanent-delete
+        // warning if the volume cannot recycle. Never accept a folder or wildcard.
+        var op=new ShellOperation{owner=Handle,operation=3,flags=0x5040,
+            from=Marshal.StringToHGlobalUni(String.Join("\0",paths)+"\0\0")};
+        try{
+            bool ok=SHFileOperationW(ref op)==0&&!op.aborted;
+            Notice(ok?"Moved":"Check originals");
+        }finally{Marshal.FreeHGlobal(op.from);}
+    }
     uint sequence;
     int retries;
     string incomingText,edge,notice;
@@ -44,6 +92,15 @@ partial class Desk {
         }
         if(fields[4]=="1"){
             strip=Strip(edge,bounds);
+            // A second OLE target for users who cannot reach the configured edge.
+            AllowDrop=true;
+            DragEnter+=(s,e)=>{e.Effect=CanDrop(e)?DragDropEffects.Copy:DragDropEffects.None;};
+            DragDrop+=(s,e)=>{
+                e.Effect=DragDropEffects.None;
+                if(!CanDrop(e)||dragging)return;
+                Emit("drag "+width/2+" "+height/2);
+                if(!SendDrop(e))Emit("leave");
+            };
             zone=new Overlay{Bounds=strip,BackColor=Color.DeepSkyBlue,Opacity=.55,AllowDrop=true};
             zone.DragEnter+=BeginDrag;
             zone.DragOver+=(s,e)=>{if(dragging){e.Effect=DragDropEffects.Copy;TrackDrag();}};
@@ -57,7 +114,7 @@ partial class Desk {
     }
     void StopShare(){
         if(clipEnabled)RemoveClipboardFormatListener(Handle);
-        clipEnabled=false;incomingText=null;dragging=previewing=false;
+        clipEnabled=false;incomingText=null;dragging=previewing=sending=false;moveRequest=null;
         if(zone!=null){zone.Dispose();ghost.Dispose();}
     }
     string ShareLabel(){
@@ -104,7 +161,7 @@ partial class Desk {
         }catch(ExternalException){if(retries==0){incomingText=null;Notice("Clipboard busy");}}
     }
     static Rectangle Strip(string edge,Rectangle screen){
-        const int w=14;
+        int w=Math.Min(36,Math.Min(screen.Width,screen.Height)/3);
         if(edge=="left"||edge=="right")
             return new Rectangle(edge=="left"?screen.Left:screen.Right-w,screen.Top,w,screen.Height);
         return new Rectangle(screen.Left,edge=="above"?screen.Top:screen.Bottom-w,screen.Width,w);
@@ -114,17 +171,32 @@ partial class Desk {
         if(notice!=null&&clock.ElapsedMilliseconds>=noticeUntil){notice=null;Invalidate();}
         if(zone==null)return;
         if(dragging){TrackDrag();return;}
-        var near=strip;near.Inflate(180,180);
-        bool show=!previewing&&!(main&&mouse)&&near.Contains(Cursor.Position)&&
-            ((MouseButtons&MouseButtons.Left)!=0||heldButtons.Contains(1));
-        if(show&&!zone.Visible)zone.Show(this);
-        else if(!show&&zone.Visible)zone.Hide();
+        // Arm as soon as the drag starts. Waiting until the cursor reaches
+        // a narrow strip misses a fast drag, especially on the second PC.
+        if(!sending&&!previewing&&!(main&&mouse)&&((MouseButtons&MouseButtons.Left)!=0||heldButtons.Contains(1)))
+            ArmZone();
+        else if(zone.Visible)zone.Hide();
     }
-    // Keep the Explorer drag alive on its original desktop. Only the projected
-    // position crosses the link until the user releases over a valid destination.
+    void ArmZone(){
+        if(zone==null||zone.Visible||dragging||previewing||sending||closing)return;
+        zone.Show(this);
+    }
+    bool CanDrop(DragEventArgs e){
+        return !closing&&linked&&zone!=null&&!sending&&!previewing&&!(main&&mouse)&&
+            (e.AllowedEffect&DragDropEffects.Copy)!=0&&e.Data!=null&&e.Data.GetDataPresent(DataFormats.FileDrop);
+    }
+    // Explorer owns the drag until release. Keep the same OLE target alive
+    // while the user steers its preview over the receiving screen.
+    protected virtual Point DragPosition {
+        get{return Cursor.Position;}
+        set{Cursor.Position=value;}
+    }
+    protected virtual void ContinueOnOtherPC(Point destination){
+        BeginInvoke(new Action(()=>EnterRemote(destination)));
+    }
     void BeginDrag(object sender,DragEventArgs e){
         e.Effect=DragDropEffects.None;
-        if(previewing||(e.AllowedEffect&DragDropEffects.Copy)==0||!e.Data.GetDataPresent(DataFormats.FileDrop))return;
+        if(!CanDrop(e))return;
         e.Effect=DragDropEffects.Copy;
         if(dragging)return;
         homePoint=new Point(e.X,e.Y);
@@ -132,44 +204,44 @@ partial class Desk {
         var screen=Screen.FromPoint(homePoint).Bounds;
         origin=new Point(screen.Left+screen.Width/2,screen.Top+screen.Height/2);
         dragging=true;zone.Opacity=.02;zone.Bounds=bounds;
-        Cursor.Position=origin;
+        DragPosition=origin;
         Emit("drag "+remote.X+" "+remote.Y);
     }
     void TrackDrag(){
-        var p=Cursor.Position;
+        var p=DragPosition;
         if(p==origin)return;
         remote=new Point(Clamp(remote.X+p.X-origin.X,width-1),Clamp(remote.Y+p.Y-origin.Y,height-1));
-        Cursor.Position=origin;
+        DragPosition=origin;
         Emit("drag "+remote.X+" "+remote.Y);
     }
     void Drop(object sender,DragEventArgs e){
         e.Effect=DragDropEffects.None;
         if(!dragging)return;
-        bool sent=false;
+        TrackDrag();
+        EndDrag(SendDrop(e));
+    }
+    bool SendDrop(DragEventArgs e){
         try{
-            TrackDrag();
             var names=e.Data.GetData(DataFormats.FileDrop) as string[];
             if(names==null||names.Length==0||!Array.TrueForAll(names,System.IO.File.Exists)){
-                Notice("Files only");return;
+                Notice("Files only");return false;
             }
+            moveRequest=(e.KeyState&4)!=0?Snapshot(names):null;
+            sending=true;
             Emit("drop "+Encode(String.Join("\0",names)));
-            sent=true;e.Effect=DragDropEffects.Copy;
-        }catch(ExternalException){Notice("Drop failed");}
-        finally{EndDrag(sent);}
+            e.Effect=DragDropEffects.Copy;
+            return true;
+        }catch(ExternalException){Notice("Drop failed");return false;}
     }
     void EndDrag(bool sent){
         if(!dragging)return;
         dragging=false;zone.Hide();zone.Bounds=strip;zone.Opacity=.55;
         if(!sent)Emit("leave");
         changed=clock.ElapsedMilliseconds;armed=false;edgeSince=-1;
-        Cursor.Position=homePoint;
-    }
-    bool AtDesktop(){
-        var root=GetAncestor(WindowFromPoint(target),2);
-        if(root==Handle)return true;
-        var name=new StringBuilder(128);
-        GetClassName(root,name,name.Capacity);
-        return name.ToString()=="Progman"||name.ToString()=="WorkerW";
+        if(sent&&main){
+            // Wait for the shell to release its capture before taking input.
+            ContinueOnOtherPC(remote);
+        }else DragPosition=homePoint;
     }
     void Preview(Point point){
         target=new Point(bounds.Left+Clamp(point.X-bounds.Left,bounds.Width-1),
@@ -177,13 +249,12 @@ partial class Desk {
         var screen=Screen.FromPoint(target).Bounds;
         bool right=target.X+ghost.Width<=screen.Right;
         int top=Math.Max(screen.Top,Math.Min(target.Y-ghost.Height/2,screen.Bottom-ghost.Height));
-        // Keep the actual drop pixel outside the preview for WindowFromPoint.
         ghost.Location=new Point(right?target.X+1:target.X-ghost.Width,top);
-        bool valid=AtDesktop();
-        string label=valid?"Release to Desktop":"Move to Desktop";
-        ghost.Text=right?"◀   "+label:label+"   ▶";
-        ghost.BackColor=valid?Color.FromArgb(0,117,98):Color.FromArgb(29,57,99);
-        ghost.Invalidate();
+        // The only destination is the agreed Desktop folder. A maximized
+        // window, taskbar or wallpaper utility must not invalidate the drop.
+        string label=right?"◀   Release to Desktop":"Release to Desktop   ▶";
+        if(ghost.Text!=label){ghost.Text=label;ghost.Invalidate();}
+        if(!ghost.Visible)ghost.BackColor=Color.FromArgb(0,117,98);
         if(!ghost.Visible)ghost.Show(this);
         previewing=true;
     }
@@ -193,20 +264,27 @@ partial class Desk {
                 if(clipEnabled){incomingText=Decode(fields[1]);retries=12;ProcessClipboard();}
                 return true;
             case "progress":
+                if(sending&&(fields[1]=="Sent"||fields[1]=="Cancelled"||fields[1]=="Busy")){
+                    var files=moveRequest;
+                    sending=false;moveRequest=null;
+                    if(fields[1]=="Sent"&&files!=null){
+                        BeginInvoke(new Action(()=>FinishMove(files)));
+                    }
+                }
                 Notice(fields[1]+(fields.Length>2?" "+fields[2]+"%":""));return true;
             case "drag":
                 if(zone!=null&&!dragging&&!(main&&mouse&&previewing))
                     Preview(new Point(bounds.Left+int.Parse(fields[1]),bounds.Top+int.Parse(fields[2])));
                 return true;
             case "leave":case "land":
-                bool drop=fields[0]=="land",accept=drop&&previewing&&AtDesktop();
+                bool drop=fields[0]=="land",accept=drop&&previewing&&zone!=null;
                 if(previewing){
                     ghost.Hide();previewing=false;
-                    if(main&&mouse){
+                    if(drop&&main&&mouse){
                         ReleaseMouse();
                         if(follow&&keyboard)SwitchKeys(false);
                         Cursor.Position=target;Status();
-                    }
+                    }else if(drop&&!main)Cursor.Position=target;
                 }
                 if(drop){Emit(accept?"accept":"declined");if(!accept)Notice("Cancelled");}
                 return true;

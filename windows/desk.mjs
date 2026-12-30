@@ -7,11 +7,33 @@ import {createInterface} from 'node:readline';
 const privateIP=ip=>isIPv4(ip)&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
 const validInput=/^(?:p \d{1,5} \d{1,5}|k \d{1,3} [01] [01]|b [123] [01]|w -?\d{1,5}|keys|mouse|reset)$/;
 const fail=message=>{throw Object.assign(Error(message),{status:409})};
+// A mouse may report thousands of positions per second. Collapse runs of
+// absolute points within one event-loop turn, never across an input event.
+export function motionWriter(write){
+ let pending,task;
+ function flush(){
+  if(task)clearImmediate(task);
+  const line=pending;task=pending=undefined;
+  if(line)write(line);
+ }
+ function send(line){
+  if(line.startsWith('p ')||line.startsWith('drag ')){
+   if(pending&&pending[0]!==line[0])flush();
+   pending=line;
+   task??=setImmediate(flush);
+  }else{
+   flush();write(line);
+  }
+ }
+ send.discard=()=>{if(task)clearImmediate(task);pending=task=undefined};
+ return send;
+}
 export function deskLink({exe,live,loopbackTest,launch,ip,port}){
  let channel,request,child,tick,until=0,last=0,local=false,other=false,ready=false;
  let state={phase:'idle'},settings,share,folder,features,peerFeatures;
  const allowed=host=>loopbackTest?host==='127.0.0.1':privateIP(host);
  function stop(reason=''){
+  send.discard();native.discard();
   share?.abort();share=folder=features=peerFeatures=undefined;
   const old=channel;channel=null;
   clearInterval(tick);tick=null;
@@ -20,14 +42,14 @@ export function deskLink({exe,live,loopbackTest,launch,ip,port}){
   local=other=ready=false;
   state={phase:'idle',reason};
  }
- function send(line){
+ const send=motionWriter(line=>{
   if(!channel||channel.destroyed||channel.writableLength>2097152)return stop('Link interrupted');
   channel.write(line+'\n');
- }
- function native(line){
+ });
+ const native=motionWriter(line=>{
   if(!child?.stdin.writable||child.stdin.writableLength>2097152)return stop('Input helper unavailable');
   child.stdin.write(line+'\n');
- }
+ });
  function open(){
   if(!local||!other||child)return;
   state.phase='starting';

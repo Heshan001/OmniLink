@@ -69,7 +69,7 @@ export function renderDesk(state,btn,t){
     ${s.focusNeeded?'<p class="desknotice">Keyboard is local. Press '+shortcut+' to switch before typing.</p>':''}
    <p>${main?'Rest the pointer at the '+({above:'top',below:'bottom'}[config.side]||config.side)+' edge briefly. Move back through the shared edge to return. Switch typing with <b>'+shortcut+'</b>. Check the Desk Link indicator before typing.':'The main PC can send mouse and keyboard input while this session is connected.'}</p>
    <div class="row option">${icon('transfer',18)} Desktop drop <b>${s.files?'On':'Off'}</b></div>
-   ${s.files?'<p>Drag files through the blue edge. Release over the other desktop or its Desk Link bar. Originals stay here.</p>':''}
+   ${s.files?'<p>Drag files through the blue edge. Release at the green prompt to copy to the other Desktop. You can also drop files on this PC’s Desk Link bar. Hold Shift when dropping to request a move, then confirm on the source PC.</p>':'<p>Reconnect and enable Copy dropped files to Desktop on both PCs.</p>'}
    ${s.transfer?'<strong role="status">'+t(s.transfer)+'</strong>':''}
    <div class="row option">${icon('keyboard',18)} Shared text <b>${s.text?'On':'Off'}</b></div>
    <p>${s.text?'Copy text with Ctrl + C and paste on the other PC with Ctrl + V. Avoid copying secrets.':'Reconnect and select text sharing on both PCs to use Ctrl + C and Ctrl + V across screens.'}</p>${end}`;

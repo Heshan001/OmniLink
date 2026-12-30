@@ -8,3 +8,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Windows companion compilation failed' }
 if ($LASTEXITCODE -ne 0) {throw 'Desk Link compilation failed'}
 & $compiler /nologo /optimize+ /r:System.IO.Compression.dll /out:build\Stage.exe windows\Stage.cs
 if ($LASTEXITCODE -ne 0) {throw 'Update helper compilation failed'}
+& $compiler /nologo /codepage:65001 /target:exe /main:DeskDropTest /r:System.Drawing.dll /r:System.Windows.Forms.dll /out:build\DeskDropTest.exe windows\Desk.cs windows\DeskShare.cs tests\DeskDrop.cs
+if ($LASTEXITCODE -ne 0) {throw 'Desk Link drop test compilation failed'}
+& .\build\DeskDropTest.exe
+if ($LASTEXITCODE -ne 0) {throw 'Desk Link drop test failed'}

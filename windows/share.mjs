@@ -3,7 +3,9 @@ import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {constants} from 'node:fs';
 
-const frame=48*1024,windowSize=8;
+// Bound file bytes ahead of pointer events on the shared TLS stream.
+// Accept the original eight-frame window from older Windows hosts.
+const frame=48*1024,windowSize=3,receiveWindow=8;
 const encode=text=>Buffer.from(text).toString('base64');
 const decode=value=>Buffer.from(value,'base64').toString();
 const ensure=value=>{if(!value)throw Error('Invalid drop')};
@@ -154,7 +156,7 @@ export function sharing({send,native,files,text,folder,report,fail}){
   }
   if(landing&&(line==='batchDone'||/^offer \d{1,16} [A-Za-z0-9+/=]{1,1500}$/.test(line)||
      /^commit [a-f0-9]{64}$/.test(line)||line.startsWith('data ')&&line.length<=65541)){
-   if(++queued>windowSize+3)return false;
+   if(++queued>receiveWindow+3)return false;
    touch();writing=writing.then(()=>write(line)).catch(reject).finally(()=>queued--);
    return true;
   }
